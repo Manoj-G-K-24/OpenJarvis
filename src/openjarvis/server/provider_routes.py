@@ -329,6 +329,32 @@ async def routed_chat(request: Request):
     system_prompt = _build_system_prompt(request, reply_language=reply_language)
     active = get_active_provider_config()
 
+    # Phase 4: Check instant no-LLM commands (EN + KN) before touching cloud/Ollama.
+    last_user_text = ""
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            last_user_text = str(m.get("content") or "")
+            break
+    if last_user_text:
+        from openjarvis.core.instant_commands import try_instant_command
+
+        lang = reply_language or get_voice_settings().get("reply_language", "en")
+        cmd_res = try_instant_command(last_user_text, reply_language=lang, execute=True)
+        if cmd_res.handled:
+            async def _instant_stream():
+                meta = {
+                    "type": "meta",
+                    "source": "instant",
+                    "provider": "local-command",
+                    "model": cmd_res.action,
+                    **({"ui_control": cmd_res.ui_control} if cmd_res.ui_control else {}),
+                }
+                yield f"data: {json.dumps(meta)}\n\n"
+                yield f"data: {json.dumps({'type': 'delta', 'content': cmd_res.reply})}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(_instant_stream(), media_type="text/event-stream")
+
     async def _stream():
         source = "local"
         used_provider = active["provider"]

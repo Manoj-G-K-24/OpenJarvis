@@ -51,3 +51,12 @@
 5. Test with a pause after `"Hey Krishna"` and in one breath (`"Hey Krishna what time is it?"`).
 6. Leave TV/fan noise on briefly to check for false triggers.
 7. Switch back to `wake_word = "hey_jarvis"` to verify fallback still works.
+
+---
+
+## Phase 4 (`feature/instant-commands`) — Instant Commands (No LLM)
+1. Type or say **`"What time is it?"`** and **`"ಸಮಯ ಎಷ್ಟು"`** — confirm instant reply without calling Gemini/Ollama.
+2. Test **`"volume up"`**, **`"volume down"`**, **`"mute"`**, and **`"next song"`**.
+3. Test **`"open notepad"`** and **`"close notepad"`** (allowlisted apps only).
+4. Test **`"set a timer for 10 seconds"`**.
+5. Check `~/.openjarvis/action_log.jsonl` records each action cleanly with secrets redacted.
