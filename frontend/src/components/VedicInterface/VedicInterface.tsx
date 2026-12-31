@@ -66,6 +66,8 @@ export const VedicInterface: React.FC = () => {
   const [assistantName, setAssistantName] = useState<string>('Assistant');
   const [modelName, setModelName] = useState<string>('');
   const [silenceSeconds, setSilenceSeconds] = useState<number>(1.8);
+  const [wakeWordEnabled, setWakeWordEnabled] = useState<boolean>(false);
+  const [wakeWord, setWakeWord] = useState<string>('hey_jarvis');
 
   const [serverOk, setServerOk] = useState<boolean | null>(null);
   const [ollamaOk, setOllamaOk] = useState<boolean | null>(null);
@@ -120,6 +122,12 @@ export const VedicInterface: React.FC = () => {
       if (typeof info.silence_seconds === 'number' && info.silence_seconds > 0) {
         setSilenceSeconds(info.silence_seconds);
       }
+      if (typeof info.wake_word_enabled === 'boolean') {
+        setWakeWordEnabled(info.wake_word_enabled);
+      }
+      if (info.wake_word) {
+        setWakeWord(info.wake_word);
+      }
     } catch {
       setServerOk(false);
       setOllamaOk(false);
@@ -168,6 +176,8 @@ export const VedicInterface: React.FC = () => {
     silenceSeconds,
     isThinking,
     sttAvailable,
+    wakeWordEnabled,
+    wakeWord,
     onTranscript: (text, timings) => {
       setErrorMsg(null);
       void sendMessageRef.current?.(text, timings);
@@ -356,11 +366,31 @@ export const VedicInterface: React.FC = () => {
   }, []);
 
   const visualState: AssistantVisualState = useMemo(() => {
-    if (voice.isHearingSpeech) return 'listening';
     if (voice.isSpeaking) return 'speaking';
     if (voice.isTranscribing || isThinking) return 'thinking';
+    if (voice.isHearingSpeech || voice.isAwake) return 'listening';
     return 'idle';
-  }, [isThinking, voice.isHearingSpeech, voice.isSpeaking, voice.isTranscribing]);
+  }, [isThinking, voice.isAwake, voice.isHearingSpeech, voice.isSpeaking, voice.isTranscribing]);
+
+  const statusText = useMemo(() => {
+    if (voice.isMuted) return 'Mic: Muted';
+    if (voice.isSpeaking) return 'Speaking';
+    if (voice.isTranscribing || isThinking) return 'Thinking';
+    if (voice.isAwake || (voice.isHearingSpeech && !wakeWordEnabled)) return 'Listening';
+    if (wakeWordEnabled) return `Waiting for ${voice.wakeDisplayName}`;
+    return voice.micLive ? 'Mic: Live' : VOICE_LABELS[visualState];
+  }, [
+    isThinking,
+    visualState,
+    voice.isAwake,
+    voice.isHearingSpeech,
+    voice.isMuted,
+    voice.isSpeaking,
+    voice.isTranscribing,
+    voice.micLive,
+    voice.wakeDisplayName,
+    wakeWordEnabled,
+  ]);
 
   const handleMicToggle = () => {
     setErrorMsg(null);
@@ -503,10 +533,15 @@ export const VedicInterface: React.FC = () => {
           </div>
           <span
             className="hud-font-mono text-xs uppercase"
-            style={{ color: 'var(--h-tertiary)' }}
+            style={{
+              color:
+                voice.isAwake || (voice.isHearingSpeech && !wakeWordEnabled)
+                  ? 'var(--h-primary)'
+                  : 'var(--h-tertiary)',
+            }}
             data-testid="state-label"
           >
-            {visualState}
+            {statusText}
           </span>
           {lastDelayMs !== null && (
             <span className="hud-font-mono text-xs" style={{ color: 'var(--h-primary)' }}>
@@ -543,13 +578,7 @@ export const VedicInterface: React.FC = () => {
               aria-hidden="true"
             />
             <AudioWaveform className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>
-              {voice.isMuted
-                ? 'Mic: Muted'
-                : visualState === 'idle' && voice.micLive
-                  ? 'Mic: Live'
-                  : VOICE_LABELS[visualState]}
-            </span>
+            <span>{statusText}</span>
           </button>
 
           <button
