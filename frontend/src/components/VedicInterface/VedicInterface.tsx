@@ -73,7 +73,7 @@ export const VedicInterface: React.FC = () => {
   const [silenceSeconds, setSilenceSeconds] = useState<number>(1.8);
   const [wakeWordEnabled, setWakeWordEnabled] = useState<boolean>(false);
   const [wakeWord, setWakeWord] = useState<string>('hey_jarvis');
-  const [conversationTimeoutSeconds, setConversationTimeoutSeconds] = useState<number>(60);
+  const [conversationTimeoutSeconds, setConversationTimeoutSeconds] = useState<number>(90);
   const [voiceIdEnabled, setVoiceIdEnabled] = useState<boolean>(false);
   const [voiceIdPanelOpen, setVoiceIdPanelOpen] = useState<boolean>(false);
   const [voiceIdStatus, setVoiceIdStatus] = useState<VoiceIdStatus | null>(null);

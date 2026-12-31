@@ -35,7 +35,7 @@ def test_voice_id_config_defaults_and_override(tmp_path: Path) -> None:
     assert defaults.voice_id_threshold == 0.65
     assert defaults.voice_id_model == DEFAULT_MODEL_NAME
     assert defaults.voice_id_min_seconds == 0.8
-    assert defaults.conversation_timeout_seconds == 60.0
+    assert defaults.conversation_timeout_seconds == 90.0
 
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(

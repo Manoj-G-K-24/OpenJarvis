@@ -1514,7 +1514,7 @@ async def server_info(request: Request):
         "wake_word": getattr(speech_cfg, "wake_word", "hey_jarvis") or "hey_jarvis",
         "wake_word_threshold": float(getattr(speech_cfg, "wake_word_threshold", 0.5)),
         "conversation_timeout_seconds": float(
-            getattr(speech_cfg, "conversation_timeout_seconds", 60.0)
+            getattr(speech_cfg, "conversation_timeout_seconds", 90.0)
         ),
         "voice_id_enabled": bool(getattr(speech_cfg, "voice_id_enabled", False)),
         "voice_id_threshold": float(getattr(speech_cfg, "voice_id_threshold", 0.65)),

@@ -9,7 +9,7 @@ const MIN_ACTIVE_FRAMES = 2;
 const PRE_ROLL_CHUNKS = 3;
 const MAX_RECORD_MS = 30000;
 const RESUME_COOLDOWN_MS = 350;
-const DEFAULT_CONVERSATION_TIMEOUT_S = 60;
+const DEFAULT_CONVERSATION_TIMEOUT_S = 90;
 
 export type WakePhase = 'disabled' | 'waiting' | 'awake';
 
@@ -264,15 +264,18 @@ export function useVedicVoice({
     const ms = Math.max(5000, convTimeoutSecRef.current * 1000);
     awakeTimerRef.current = window.setTimeout(() => {
       if (!isThinkingRef.current && !isSpeakingRef.current && !isTranscribingRef.current) {
+        console.info(`[VedicVoice] Conversation timeout (${convTimeoutSecRef.current}s) -> waiting`);
         isAwakeRef.current = false;
         setIsAwake(false);
       }
     }, ms);
+    console.info(`[VedicVoice] Awake timer started (${convTimeoutSecRef.current}s)`);
   }, [clearAwakeTimer]);
 
   const enterAwake = useCallback(() => {
     isAwakeRef.current = true;
     setIsAwake(true);
+    console.info('[VedicVoice] Entered AWAKE conversation mode');
     startAwakeTimer();
   }, [startAwakeTimer]);
 
@@ -400,6 +403,7 @@ export function useVedicVoice({
       currentAbortRef.current = ac;
       setIsSpeaking(true);
 
+      const speakTurnId = turnIdRef.current;
       try {
         const blob = await synthesizeSpeech(next.text, { signal: ac.signal });
         if (next.turnId !== turnIdRef.current) break;
@@ -420,6 +424,7 @@ export function useVedicVoice({
       } finally {
         if (currentAbortRef.current === ac) currentAbortRef.current = null;
       }
+      void speakTurnId;
     }
 
     ttsPlayingRef.current = false;
