@@ -191,6 +191,9 @@ export interface ServerInfo {
   engine: string;
   assistant_name?: string;
   silence_seconds?: number;
+  wake_word_enabled?: boolean;
+  wake_word?: string;
+  wake_word_threshold?: number;
 }
 
 // --- Log Types ---

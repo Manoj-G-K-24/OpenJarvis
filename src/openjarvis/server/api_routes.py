@@ -1209,6 +1209,85 @@ async def tts_health(request: Request):
     }
 
 
+async def _resolve_wake_detector(request: Request):
+    """Lazily resolve and cache the offline openWakeWord detector."""
+    app = request.app
+    if getattr(app.state, "wake_resolved", False):
+        return getattr(app.state, "wake_detector", None)
+
+    def _init():
+        from openjarvis.speech.wake_word import WakeWordDetector
+
+        config = getattr(app.state, "config", None)
+        if config is None:
+            from openjarvis.core.config import load_config
+
+            config = load_config()
+        speech = getattr(config, "speech", None)
+        detector = WakeWordDetector(
+            wake_word=getattr(speech, "wake_word", "hey_jarvis"),
+            threshold=float(getattr(speech, "wake_word_threshold", 0.5)),
+        )
+        return detector if detector.health() else detector
+
+    detector = await asyncio.to_thread(_init)
+    app.state.wake_detector = detector
+    app.state.wake_resolved = True
+    return detector
+
+
+@speech_router.get("/wake/health")
+async def wake_health(request: Request):
+    """Report whether offline wake-word detection (openWakeWord) is available."""
+    config = getattr(request.app.state, "config", None)
+    speech = getattr(config, "speech", None) if config else None
+    enabled = bool(getattr(speech, "wake_word_enabled", False))
+    detector = await _resolve_wake_detector(request)
+    if detector is None:
+        return {"available": False, "enabled": enabled}
+    available = await asyncio.to_thread(detector.health)
+    payload = {
+        "available": available,
+        "enabled": enabled,
+        "wake_word": detector.wake_word,
+        "threshold": detector.threshold,
+    }
+    if not available and detector.last_error():
+        payload["reason"] = detector.last_error()
+    return payload
+
+
+@speech_router.post("/wake/detect")
+async def wake_detect(request: Request):
+    """Score an in-memory 16 kHz mono WAV/PCM buffer for the configured wake word."""
+    detector = await _resolve_wake_detector(request)
+    if detector is None:
+        raise HTTPException(
+            status_code=501, detail="Wake-word detector not available"
+        )
+    audio_bytes = await request.body()
+    if not audio_bytes:
+        return {
+            "detected": False,
+            "wake_word": detector.wake_word,
+            "score": 0.0,
+            "threshold": detector.threshold,
+        }
+    try:
+        result = await asyncio.to_thread(detector.detect, audio_bytes)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Wake-word detection failed")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {
+        "detected": result.detected,
+        "wake_word": result.wake_word,
+        "score": result.score,
+        "threshold": result.threshold,
+    }
+
+
 # ---- Feedback routes ----
 
 feedback_router = APIRouter(prefix="/v1/feedback", tags=["feedback"])

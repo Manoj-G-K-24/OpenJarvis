@@ -1655,6 +1655,10 @@ class SpeechConfig:
     # Optional Faster-Whisper overrides (None/False keep upstream defaults).
     beam_size: Optional[int] = None
     vad_filter: bool = False
+    # Optional offline wake-word settings (openWakeWord ONNX, personal use).
+    wake_word_enabled: bool = False
+    wake_word: str = "hey_jarvis"
+    wake_word_threshold: float = 0.5
 
 
 @dataclass(slots=True)

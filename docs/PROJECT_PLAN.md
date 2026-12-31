@@ -115,7 +115,7 @@ Hardware constraints: **7.75 GB RAM** and **NVIDIA GeForce MX350 (2 GB VRAM)**.
 Keep all extras in your sync command so later syncs do not remove `speech` or `speech-piper`:
 
 ```powershell
-uv sync --extra dev --extra server --extra framework-comparison --extra speech --extra speech-piper
+uv sync --extra dev --extra server --extra framework-comparison --extra speech --extra speech-piper --extra speech-wake
 ```
 
 > **Important (`openjarvis_rust`):** `uv sync` uninstalls the editable `openjarvis-rust` extension because it is built locally via `maturin` and not listed in a default sync group. After any `uv sync`, reinstall it (fast once cached):
@@ -129,4 +129,6 @@ uv sync --extra dev --extra server --extra framework-comparison --extra speech -
 | :--- | :--- | :--- |
 | **`piper-tts`** (PyPI → `OHF-Voice/piper1-gpl`) | **`GPL-3.0-or-later`** (embeds `espeak-ng`, GPL) | Kept as an optional dependency (`speech-piper`). Fine for personal local use; redistributing a bundled app triggers GPL-3.0 terms. |
 | **`en_US-lessac-medium`** voice (`rhasspy/piper-voices`) | Model repo: **MIT**; Underlying dataset (`lessac_blizzard2013`): **non-commercial / research use only** | Stored locally in `C:\Users\manoj\.openjarvis\voices\` (never committed). **Must be replaced before any commercial use.** |
+| **`openwakeword`** (code, `speech-wake` extra) | **Apache-2.0** | Optional offline ONNX wake-word engine. |
+| **`hey_jarvis` + bundled feature extractors** (`melspectrogram`, `embedding_model`) | **CC BY-NC-SA 4.0** *(Non-Commercial, ShareAlike)*; upstream ambiguity on bundled feature extractors | Never committed to the repo. Fine for personal/non-commercial use. **Must be replaced or retrained on permissive data before any commercial use.** |
 | **`faster-whisper`** | MIT | Installed via `--extra speech`; uses temporary WAV files that are deleted immediately after transcription. |

@@ -1510,6 +1510,9 @@ async def server_info(request: Request):
         "engine": getattr(request.app.state, "engine_name", ""),
         "assistant_name": getattr(assistant_cfg, "name", "OpenJarvis") or "OpenJarvis",
         "silence_seconds": float(getattr(speech_cfg, "silence_seconds", 1.5)),
+        "wake_word_enabled": bool(getattr(speech_cfg, "wake_word_enabled", False)),
+        "wake_word": getattr(speech_cfg, "wake_word", "hey_jarvis") or "hey_jarvis",
+        "wake_word_threshold": float(getattr(speech_cfg, "wake_word_threshold", 0.5)),
     }
 
 
