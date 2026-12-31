@@ -1,0 +1,30 @@
+# Krishna Assistant — Manual Tests
+
+> Collect manual tests here after each phase. Do **not** merge a phase branch into `main` until Manoj confirms its tests passed.
+
+---
+
+## Phase 0 (`feature/voice-id`) — Conversation Mode & Voice ID
+1. Start server on `127.0.0.1:8000` and hard-refresh (`Ctrl+Shift+R`).
+2. Say **`"Hey Jarvis"`** once; confirm status becomes **`AWAKE · LISTENING`**.
+3. Ask 3 follow-up questions spaced ~30 s apart **without** repeating `"Hey Jarvis"`. Confirm it stays awake and answers each aloud.
+4. Say **`"go to sleep"`**; confirm it immediately returns to **`WAITING FOR HEY JARVIS`**.
+5. Open the **Voice ID** panel (shield icon), record 3 natural sentences with your normal mic, enable `voice_id_enabled = true` in `~/.openjarvis/config.toml`, restart, and note your **`Last match:`** score.
+6. Verify another voice (or short clip) is rejected and does **not** reset the 90 s timer.
+7. Confirm typed chat still works regardless of Voice ID / mute state.
+
+---
+
+## Phase 1 (`feature/online-brain`) — Online Brain & Provider Settings
+1. Open the **Settings (sliders)** button on the main Vedic interface (`http://127.0.0.1:8000`).
+2. Confirm all 7 providers appear: **Gemini**, **Claude**, **OpenAI**, **NVIDIA**, **ElevenLabs**, **Sarvam**, and **Ollama**.
+3. Enter your **Gemini free-tier API key** (never share it in chat or commit it), click **Save**, then confirm:
+   - Key is masked (e.g. `••••xxxx`) after reload.
+   - `~/.openjarvis/provider_keys.json` stores an encrypted blob (`dpapi:...` on Windows), not plaintext.
+4. Click **Test** on Gemini; confirm it reports success (or a clear error if invalid/rate-limited).
+5. Click **Use this** on Gemini; confirm the main interface header displays **`CLOUD`**.
+6. Send a chat message and verify:
+   - Reply streams quickly from Gemini.
+   - Reply time is displayed.
+7. Temporarily enter an invalid key (or switch offline) and send a message; confirm it **automatically falls back to local Ollama**, displays **`LOCAL`**, and tells you why it fell back.
+8. Switch back to your valid Gemini key (or Ollama) and verify **Remove** deletes the key cleanly.

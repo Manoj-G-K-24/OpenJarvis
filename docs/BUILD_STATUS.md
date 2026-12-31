@@ -1,0 +1,32 @@
+# Krishna Assistant — Build Status
+
+> Tracks progress through `docs/KRISHNA_BUILD_PLAN.md`. Updated after every phase.
+
+## Current Branch
+- Active work branches sequentially (do **not** merge into `main` until user confirms manual tests pass).
+
+## Phase Status
+
+| Phase | Branch | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| **Setup & Stage 1** | `main` | ✅ Done & merged | Python 3.12, `uv`, Rust/`openjarvis_rust`, Ollama `qwen2.5:1.5b`, `JARVIS_NUM_CTX=4096` |
+| **Stage 2 (Voice I/O)** | `main` (`9cd7ee07`) | ✅ Done & merged | `faster-whisper` (`tiny.en`, `cpu`/`int8`), `piper-tts` (`en_US-lessac-medium`), sentence-streaming TTS |
+| **Vedic HUD Interface** | `main` (`b8b2c3c9`) | ✅ Done & merged | Cross-fading `Sudarshana Core` / `Vishvarupa Form`, mantra spirals, hands-free voice, offline fonts |
+| **Phase 0 (Reliable wake + Voice ID)** | `feature/voice-id` (`3d6b3ab0`) | ⏳ Awaiting manual test | `openWakeWord` (`hey_jarvis`) + `sherpa-onnx` CAM++ ONNX Voice ID + 90s conversation mode + `assistant.name = "Krishna"`. Unit tests pass; real-mic test pending. |
+| **Phase 1 (Online brain)** | `feature/online-brain` | 🔄 In progress | Encrypted local key store (DPAPI on Windows), provider Settings modal (Gemini, Claude, OpenAI, NVIDIA, ElevenLabs, Sarvam, Ollama), Gemini free-tier default, automatic Ollama fallback, Cloud/Local badge. |
+| **Phase 2 (Kannada & male voice)** | — | ⬜ Pending | Requires Phase 1 Gemini key for live Kannada STT/TTS test + optional IndicConformer offline option. |
+| **Phase 3 ("Hey Krishna" KWS)** | — | ⬜ Pending | `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (Apache-2.0 archive, GigaSpeech dataset caveat). Keep `hey_jarvis` fallback. |
+| **Phase 4 (Instant commands)** | — | ⬜ Pending | No-LLM commands: time, date, volume, media, brightness, lock, apps, timers, stop/pause/resume/clear (EN + KN). |
+| **Phase 5 (Memory & daily use)** | — | ⬜ Pending | Memory, notes, reminders, morning brief, "What did I miss?", user name/tone/length settings. |
+| **Phase 6 (Tools)** | — | ⬜ Pending | Weather, web search, files, clipboard, browser with approval cards, RSS news, study helper/PDF/translate. |
+| **Phase 7 (Connections)** | — | ⬜ Pending | Google Calendar, Gmail (read + draft only, send blocked in code), Telegram locked to owner chat ID. |
+| **Phase 8 (Finishing)** | — | ⬜ Pending | Health panel, one-click start, start with Windows, mute shortcut, backup, floating Tauri orb & tray. |
+| **Phase 9 (Screen help & control)** | — | ⬜ Locked (off) | Do NOT start without explicit user approval. |
+
+## Sync Reminder
+Always keep all extras when syncing, then verify/rebuild `openjarvis_rust`:
+```powershell
+uv sync --extra dev --extra server --extra framework-comparison --extra speech --extra speech-piper --extra speech-wake --extra speech-id
+$env:PYO3_USE_ABI3_FORWARD_COMPATIBILITY = "1"
+d:\JARVIS\.venv\Scripts\maturin.exe develop --manifest-path d:\JARVIS\rust\crates\openjarvis-python\Cargo.toml
+```
