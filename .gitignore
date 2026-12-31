@@ -131,3 +131,9 @@ learning.db
 minion_logs/
 *.oj-debug.json
 oj-debug.*.json
+
+# Personal design sources and local image assets (never commit without confirmation)
+/stitch_dual_ai_assistant_interface/
+/reference image/
+/design/
+frontend/public/assets/vedic/

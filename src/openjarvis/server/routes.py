@@ -1495,16 +1495,21 @@ async def reset_telemetry():
 
 @router.get("/v1/info")
 async def server_info(request: Request):
-    """Return server configuration: model, agent, engine."""
+    """Return server configuration: model, agent, engine, assistant identity."""
     agent = getattr(request.app.state, "agent", None)
     agent_id = getattr(agent, "agent_id", None) if agent else None
     # Fall back to configured agent name if agent didn't instantiate
     if agent_id is None:
         agent_id = getattr(request.app.state, "agent_name", None)
+    config = getattr(request.app.state, "config", None)
+    assistant_cfg = getattr(config, "assistant", None) if config else None
+    speech_cfg = getattr(config, "speech", None) if config else None
     return {
         "model": getattr(request.app.state, "model", ""),
         "agent": agent_id,
         "engine": getattr(request.app.state, "engine_name", ""),
+        "assistant_name": getattr(assistant_cfg, "name", "OpenJarvis") or "OpenJarvis",
+        "silence_seconds": float(getattr(speech_cfg, "silence_seconds", 1.5)),
     }
 
 

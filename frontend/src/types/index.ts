@@ -189,6 +189,8 @@ export interface ServerInfo {
   model: string;
   agent: string | null;
   engine: string;
+  assistant_name?: string;
+  silence_seconds?: number;
 }
 
 // --- Log Types ---
