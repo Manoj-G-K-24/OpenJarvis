@@ -424,6 +424,10 @@ export function useVedicVoice({
             });
             if (cloudRes.ok) {
               blob = await cloudRes.blob();
+            } else if (cloudRes.headers.get('x-rate-limit-warning')) {
+              onErrorRef.current(
+                'Gemini free-tier TTS limit reached (HTTP 429) — falling back to local Piper.',
+              );
             }
           } catch (cloudErr) {
             if (cloudErr instanceof DOMException && cloudErr.name === 'AbortError') throw cloudErr;
@@ -603,6 +607,10 @@ export function useVedicVoice({
             if (cloudRes.ok) {
               const cloudData = (await cloudRes.json()) as { text?: string };
               rawText = (cloudData.text || '').trim();
+            } else if (cloudRes.headers.get('x-rate-limit-warning')) {
+              onErrorRef.current(
+                'Gemini free-tier transcription limit reached (HTTP 429) — falling back to local Whisper.',
+              );
             }
           } catch {
             /* fall back to local Whisper below */

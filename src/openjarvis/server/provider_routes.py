@@ -7,9 +7,11 @@ Raw API keys are NEVER logged or returned in responses.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import time
+import wave
 from typing import Any, Optional
 
 import httpx
@@ -323,6 +325,7 @@ async def routed_chat(request: Request):
     body = await request.json()
     messages = body.get("messages") or []
     reply_language = body.get("reply_language")
+    is_voice = bool(body.get("voice", False))
     system_prompt = _build_system_prompt(request, reply_language=reply_language)
     active = get_active_provider_config()
 
@@ -337,12 +340,17 @@ async def routed_chat(request: Request):
             api_key = get_provider_key(active["provider"])
             if api_key:
                 pid = active["provider"]
-                # For Gemini, try primary Flash model first, then Flash-Lite fallback
-                candidates = (
-                    list(dict.fromkeys([used_model, "gemini-3.5-flash-lite"]))
-                    if pid == "gemini"
-                    else [used_model]
-                )
+                # For voice chat on Gemini, default to Flash-Lite for lowest latency.
+                # For typed chat, try selected model first then Flash-Lite fallback.
+                if pid == "gemini":
+                    candidates = (
+                        ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+                        if is_voice
+                        else list(dict.fromkeys([used_model, "gemini-3.5-flash-lite"]))
+                    )
+                else:
+                    candidates = [used_model]
+                rate_limited = False
                 last_err = ""
                 for cand_model in candidates:
                     try:
@@ -380,13 +388,15 @@ async def routed_chat(request: Request):
                         break
                     except Exception as exc:
                         last_err = str(exc).strip() or type(exc).__name__
+                        if "rate_limit_429" in last_err:
+                            rate_limited = True
                         logger.warning(
                             "Cloud chat failed on %s/%s (%s)", pid, cand_model, last_err
                         )
                 if source != "cloud":
                     fallback_reason = (
-                        "Cloud free/rate limit reached — fell back to local Ollama."
-                        if "rate_limit_429" in last_err
+                        "Gemini free-tier limit reached (HTTP 429) — fell back to local Ollama."
+                        if rate_limited or "rate_limit_429" in last_err
                         else f"Cloud provider unavailable ({last_err}) — fell back to local Ollama."
                     )
             else:
@@ -447,8 +457,23 @@ async def routed_chat(request: Request):
 # Phase 2: Language & Gemini Male Voice TTS / Multilingual STT (no saved audio)
 # ---------------------------------------------------------------------------
 
-GEMINI_TTS_MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
+GEMINI_TTS_MODELS = (
+    "gemini-3.8-flash-tts",
+    "gemini-3.8-flash-lite-tts",
+    "gemini-2.5-flash-preview-tts",
+)
 GEMINI_STT_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+
+
+def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
+    """Wrap raw 16-bit mono little-endian PCM in a standard WAV container."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
 
 
 @provider_router.get("/voice-settings")
@@ -509,7 +534,11 @@ async def _call_gemini_tts(api_key: str, model: str, text: str, voice: str) -> b
     b64 = inline.get("data", "")
     if not b64:
         raise RuntimeError("gemini_tts_empty_audio")
-    return base64.b64decode(b64)
+    raw = base64.b64decode(b64)
+    mime = (inline.get("mimeType") or "").lower()
+    if "audio/l16" in mime or "codec=pcm" in mime:
+        return _pcm_to_wav(raw, sample_rate=24000)
+    return raw
 
 
 @provider_router.post("/tts")
@@ -527,6 +556,7 @@ async def gemini_tts(body: GeminiTtsBody):
 
     voice = body.voice or vs["gemini_voice"]
     last_err = ""
+    rate_limited = False
     for model in GEMINI_TTS_MODELS:
         try:
             wav_bytes = await _call_gemini_tts(api_key, model, text, voice)
@@ -537,10 +567,18 @@ async def gemini_tts(body: GeminiTtsBody):
             )
         except Exception as exc:
             last_err = str(exc).strip() or type(exc).__name__
+            if "rate_limit_429" in last_err:
+                rate_limited = True
             logger.warning("Gemini TTS failed on %s (%s)", model, last_err)
+    detail = (
+        "Gemini free-tier TTS limit reached (HTTP 429) — falling back to local Piper."
+        if rate_limited
+        else f"Gemini TTS unavailable ({last_err})."
+    )
     raise HTTPException(
         status_code=503,
-        detail=f"Gemini TTS unavailable ({last_err}).",
+        detail=detail,
+        headers={"X-Rate-Limit-Warning": "gemini_tts_429"} if rate_limited else None,
     )
 
 
@@ -603,6 +641,7 @@ async def gemini_stt(request: Request):
     mime_type = getattr(audio_file, "content_type", None) or "audio/wav"
 
     last_err = ""
+    rate_limited = False
     for model in GEMINI_STT_MODELS:
         try:
             text = await _call_gemini_stt(api_key, model, audio_bytes, mime_type)
@@ -613,8 +652,16 @@ async def gemini_stt(request: Request):
             }
         except Exception as exc:
             last_err = str(exc).strip() or type(exc).__name__
+            if "rate_limit_429" in last_err:
+                rate_limited = True
             logger.warning("Gemini STT failed on %s (%s)", model, last_err)
+    detail = (
+        "Gemini free-tier transcription limit reached (HTTP 429) — falling back to local Whisper."
+        if rate_limited
+        else f"Gemini STT unavailable ({last_err})."
+    )
     raise HTTPException(
         status_code=503,
-        detail=f"Gemini STT unavailable ({last_err}).",
+        detail=detail,
+        headers={"X-Rate-Limit-Warning": "gemini_stt_429"} if rate_limited else None,
     )

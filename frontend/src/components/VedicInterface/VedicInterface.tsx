@@ -357,6 +357,7 @@ export const VedicInterface: React.FC = () => {
           body: JSON.stringify({
             model: modelName || undefined,
             reply_language: replyLanguage,
+            voice: Boolean(voiceMeta),
             messages: historyPayload,
           }),
         });
