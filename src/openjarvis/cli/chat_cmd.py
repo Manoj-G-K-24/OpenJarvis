@@ -13,7 +13,14 @@ from rich.markup import escape
 
 from openjarvis.cli._runtime_panel import runtime_cli_options
 from openjarvis.cli._tool_names import resolve_tool_names
-from openjarvis.cli._voice_chat import VOICE_EXIT, VoiceSession, read_voice_input, speak
+from openjarvis.cli._voice_chat import (
+    VOICE_EXIT,
+    VoiceSession,
+    read_voice_input,
+    speak,
+    speak_stream,
+    stream_engine_tokens,
+)
 from openjarvis.core.config import load_config
 from openjarvis.core.events import EventBus
 from openjarvis.core.types import Message, Role
@@ -538,38 +545,66 @@ def chat(
 
         # Generate response even when optional memory context is unavailable.
         try:
-            if agent is not None:
-                from openjarvis.agents._stubs import AgentContext
-
-                agent_context = AgentContext()
-                if agent_context_message is not None:
-                    agent_context.conversation.add(agent_context_message)
-                for msg in history[:-1]:
-                    if msg.role != Role.SYSTEM:
-                        agent_context.conversation.add(msg)
-                response = agent.run(user_input, context=agent_context)
-                content = (
-                    response.content if hasattr(response, "content") else str(response)
-                )
-            else:
-                result = engine.generate(
+            if voice_mode and agent is None and hasattr(engine, "stream"):
+                assert voice_session is not None
+                token_iter = stream_engine_tokens(
+                    engine,
                     generation_history,
                     model=model,
                     **engine_kwargs,
                 )
-                content = (
-                    result.get("content", "")
-                    if isinstance(result, dict)
-                    else str(result)
-                )
+                content = speak_stream(token_iter, console, voice_session)
+                history.append(Message(role=Role.ASSISTANT, content=content))
+                console.print()
+                console.print(Markdown(content))
+                t = voice_session.last_timings
+                parts = []
+                if "silence_wait_s" in t:
+                    parts.append(f"silence wait {t['silence_wait_s']:.2f}s")
+                if "stt_s" in t:
+                    parts.append(f"STT {t['stt_s']:.2f}s")
+                if "first_sentence_s" in t:
+                    parts.append(f"first LLM sentence {t['first_sentence_s']:.2f}s")
+                if "first_audio_s" in t:
+                    parts.append(f"first audio {t['first_audio_s']:.2f}s")
+                if parts:
+                    console.print(f"[dim]Timings: {' · '.join(parts)}[/dim]")
+                console.print()
+            else:
+                if agent is not None:
+                    from openjarvis.agents._stubs import AgentContext
 
-            history.append(Message(role=Role.ASSISTANT, content=content))
-            console.print()
-            console.print(Markdown(content))
-            console.print()
-            if voice_mode:
-                assert voice_session is not None
-                speak(content, console, voice_session)
+                    agent_context = AgentContext()
+                    if agent_context_message is not None:
+                        agent_context.conversation.add(agent_context_message)
+                    for msg in history[:-1]:
+                        if msg.role != Role.SYSTEM:
+                            agent_context.conversation.add(msg)
+                    response = agent.run(user_input, context=agent_context)
+                    content = (
+                        response.content
+                        if hasattr(response, "content")
+                        else str(response)
+                    )
+                else:
+                    result = engine.generate(
+                        generation_history,
+                        model=model,
+                        **engine_kwargs,
+                    )
+                    content = (
+                        result.get("content", "")
+                        if isinstance(result, dict)
+                        else str(result)
+                    )
+
+                history.append(Message(role=Role.ASSISTANT, content=content))
+                console.print()
+                console.print(Markdown(content))
+                console.print()
+                if voice_mode:
+                    assert voice_session is not None
+                    speak(content, console, voice_session)
 
             publish_completed_exchange(
                 bus,

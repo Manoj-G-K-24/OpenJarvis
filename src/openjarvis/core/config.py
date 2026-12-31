@@ -1624,8 +1624,15 @@ class OperatorsConfig:
 
 
 @dataclass(slots=True)
+class AssistantConfig:
+    """Single source of truth for personal assistant identity."""
+
+    name: str = "OpenJarvis"
+
+
+@dataclass(slots=True)
 class SpeechConfig:
-    """Speech-to-text settings."""
+    """Speech-to-text and text-to-speech settings."""
 
     backend: str = "auto"  # "auto", "faster-whisper", "openai", "deepgram"
     model: str = "base"  # Whisper model size: tiny, base, small, medium, large-v3
@@ -1637,9 +1644,17 @@ class SpeechConfig:
     # back to a different backend that backend's own default voice is used.
     # Kokoro IDs: bm_george / bm_lewis (British male), bf_emma / bf_isabella
     # (British female), af_* / am_* (American).
-    tts_backend: str = "kokoro"  # "kokoro", "openai_tts", "cartesia", "elevenlabs"
+    # Piper IDs: e.g. en_US-lessac-medium (local ONNX in <config_dir>/voices).
+    tts_backend: str = "kokoro"  # "kokoro", "piper", "openai_tts", "cartesia", "elevenlabs"
     voice_id: str = "bm_george"
     voice_speed: float = 1.0
+    # Prevent voice mode from silently falling back to paid/remote speech APIs.
+    allow_cloud_fallback: bool = False
+    # Seconds of silence after speech before push-to-talk auto-stops recording.
+    silence_seconds: float = 1.5
+    # Optional Faster-Whisper overrides (None/False keep upstream defaults).
+    beam_size: Optional[int] = None
+    vad_filter: bool = False
 
 
 @dataclass(slots=True)
@@ -1802,6 +1817,7 @@ class JarvisConfig:
     a2a: A2AConfig = field(default_factory=A2AConfig)
     operators: OperatorsConfig = field(default_factory=OperatorsConfig)
     speech: SpeechConfig = field(default_factory=SpeechConfig)
+    assistant: AssistantConfig = field(default_factory=AssistantConfig)
     optimize: OptimizeConfig = field(default_factory=OptimizeConfig)
     agent_manager: AgentManagerConfig = field(default_factory=AgentManagerConfig)
     memory_files: MemoryFilesConfig = field(default_factory=MemoryFilesConfig)
@@ -2132,6 +2148,7 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
             "a2a",
             "operators",
             "speech",
+            "assistant",
             "optimize",
             "agent_manager",
             "digest",
@@ -2169,6 +2186,19 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
 
         # Mining: dedicated parser for tagged-union submit_target
         cfg.mining = _parse_mining_section(data)
+
+        # Single source of truth for assistant identity: apply [assistant].name
+        # to the default system prompt unless the user explicitly overrode
+        # [agent].default_system_prompt.
+        _agent_data = data.get("agent", {})
+        _explicit_default_prompt = isinstance(_agent_data, dict) and (
+            "default_system_prompt" in _agent_data
+        )
+        _assistant_name = (cfg.assistant.name or "").strip()
+        if _assistant_name and not _explicit_default_prompt:
+            cfg.agent.default_system_prompt = (
+                cfg.agent.default_system_prompt.replace("OpenJarvis", _assistant_name)
+            )
 
     # Apply profile even without a config file (in case defaults set one)
     if not config_path.exists() and cfg.security.profile:

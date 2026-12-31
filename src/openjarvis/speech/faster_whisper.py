@@ -36,10 +36,14 @@ class FasterWhisperBackend(SpeechBackend):
         model_size: str = "base",
         device: str = "auto",
         compute_type: str = "float16",
+        beam_size: Optional[int] = None,
+        vad_filter: bool = False,
     ) -> None:
         self._model_size = model_size
         self._device = device
         self._compute_type = compute_type
+        self._beam_size = beam_size
+        self._vad_filter = vad_filter
         self._model: Optional[WhisperModel] = None
         self._last_error: Optional[str] = None
 
@@ -123,6 +127,10 @@ class FasterWhisperBackend(SpeechBackend):
                     kwargs: dict = {}
                     if language:
                         kwargs["language"] = language
+                    if self._beam_size is not None:
+                        kwargs["beam_size"] = self._beam_size
+                    if self._vad_filter:
+                        kwargs["vad_filter"] = True
                     # Older Faster-Whisper releases lack this keyword.
                     if (
                         hotwords

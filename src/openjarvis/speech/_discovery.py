@@ -16,6 +16,9 @@ DISCOVERY_ORDER = [
     "deepgram",
 ]
 
+# Backends that send audio to remote/billed APIs.
+CLOUD_STT_BACKENDS = frozenset({"openai", "deepgram"})
+
 
 def _create_backend(
     key: str,
@@ -35,6 +38,8 @@ def _create_backend(
                 model_size=config.speech.model,
                 device=config.speech.device,
                 compute_type=config.speech.compute_type,
+                beam_size=getattr(config.speech, "beam_size", None),
+                vad_filter=bool(getattr(config.speech, "vad_filter", False)),
             )
         elif key == "openai":
             api_key = os.environ.get("OPENAI_API_KEY", "")
@@ -52,11 +57,17 @@ def _create_backend(
         return None
 
 
-def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
+def get_speech_backend(
+    config: "JarvisConfig",
+    *,
+    allow_cloud_fallback: bool = True,
+) -> Optional["SpeechBackend"]:
     """Resolve the speech backend from config.
 
     If ``config.speech.backend`` is ``"auto"``, tries backends in
-    priority order and returns the first healthy one.
+    priority order and returns the first healthy one. When
+    ``allow_cloud_fallback`` is ``False``, cloud STT backends are skipped
+    during auto-discovery.
     """
     # Trigger registration of built-in backends
     import openjarvis.speech  # noqa: F401
@@ -74,6 +85,8 @@ def get_speech_backend(config: "JarvisConfig") -> Optional["SpeechBackend"]:
 
     # Auto-discovery: try each in priority order
     for key in DISCOVERY_ORDER:
+        if not allow_cloud_fallback and key in CLOUD_STT_BACKENDS:
+            continue
         backend = _create_backend(key, config)
         if backend is None:
             continue
