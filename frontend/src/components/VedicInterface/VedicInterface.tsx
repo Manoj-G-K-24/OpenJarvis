@@ -73,6 +73,7 @@ export const VedicInterface: React.FC = () => {
   const [silenceSeconds, setSilenceSeconds] = useState<number>(1.8);
   const [wakeWordEnabled, setWakeWordEnabled] = useState<boolean>(false);
   const [wakeWord, setWakeWord] = useState<string>('hey_jarvis');
+  const [conversationTimeoutSeconds, setConversationTimeoutSeconds] = useState<number>(60);
   const [voiceIdEnabled, setVoiceIdEnabled] = useState<boolean>(false);
   const [voiceIdPanelOpen, setVoiceIdPanelOpen] = useState<boolean>(false);
   const [voiceIdStatus, setVoiceIdStatus] = useState<VoiceIdStatus | null>(null);
@@ -139,6 +140,12 @@ export const VedicInterface: React.FC = () => {
       if (info.wake_word) {
         setWakeWord(info.wake_word);
       }
+      if (
+        typeof info.conversation_timeout_seconds === 'number' &&
+        info.conversation_timeout_seconds > 0
+      ) {
+        setConversationTimeoutSeconds(info.conversation_timeout_seconds);
+      }
       if (typeof info.voice_id_enabled === 'boolean') {
         setVoiceIdEnabled(info.voice_id_enabled);
       }
@@ -192,12 +199,14 @@ export const VedicInterface: React.FC = () => {
 
   const voice = useVedicVoice({
     silenceSeconds,
+    conversationTimeoutSeconds,
     isThinking,
     sttAvailable,
     wakeWordEnabled,
     wakeWord,
     voiceIdEnabled,
     onVoiceIdResult: (res) => setLastVoiceMatch(res),
+    onSleepPhrase: () => setErrorMsg(null),
     onTranscript: (text, timings) => {
       setErrorMsg(null);
       void sendMessageRef.current?.(text, timings);
@@ -443,7 +452,8 @@ export const VedicInterface: React.FC = () => {
     if (voice.isMuted) return 'Mic: Muted';
     if (voice.isSpeaking) return 'Speaking';
     if (voice.isTranscribing || isThinking) return 'Thinking';
-    if (voice.isAwake || (voice.isHearingSpeech && !wakeWordEnabled)) return 'Listening';
+    if (voice.isAwake) return 'Awake · Listening';
+    if (voice.isHearingSpeech && !wakeWordEnabled) return 'Listening';
     if (wakeWordEnabled) return `Waiting for ${voice.wakeDisplayName}`;
     return voice.micLive ? 'Mic: Live' : VOICE_LABELS[visualState];
   }, [

@@ -35,17 +35,19 @@ def test_voice_id_config_defaults_and_override(tmp_path: Path) -> None:
     assert defaults.voice_id_threshold == 0.65
     assert defaults.voice_id_model == DEFAULT_MODEL_NAME
     assert defaults.voice_id_min_seconds == 0.8
+    assert defaults.conversation_timeout_seconds == 60.0
 
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(
         "[speech]\nvoice_id_enabled = true\nvoice_id_threshold = 0.58\n"
-        "voice_id_min_seconds = 1.0\n",
+        "voice_id_min_seconds = 1.0\nconversation_timeout_seconds = 45.0\n",
         encoding="utf-8",
     )
     cfg = load_config(cfg_file)
     assert cfg.speech.voice_id_enabled is True
     assert cfg.speech.voice_id_threshold == 0.58
     assert cfg.speech.voice_id_min_seconds == 1.0
+    assert cfg.speech.conversation_timeout_seconds == 45.0
 
 
 def test_enroll_requires_three_samples_and_persists_only_embeddings(

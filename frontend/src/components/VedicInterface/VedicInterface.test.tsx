@@ -19,6 +19,18 @@ vi.mock('../../lib/api', () => ({
 
 import { VedicInterface } from './VedicInterface';
 import { MantraPortal } from './MantraPortal';
+import { isSleepPhrase } from './useVedicVoice';
+
+describe('isSleepPhrase', () => {
+  it('matches go to sleep and that\'s all case-insensitively', () => {
+    expect(isSleepPhrase('Go to sleep')).toBe(true);
+    expect(isSleepPhrase('Okay, go to sleep.')).toBe(true);
+    expect(isSleepPhrase("That's all")).toBe(true);
+    expect(isSleepPhrase('thats all thanks')).toBe(true);
+    expect(isSleepPhrase('What time is it?')).toBe(false);
+    expect(isSleepPhrase('')).toBe(false);
+  });
+});
 
 describe('MantraPortal', () => {
   it('renders rotating Sanskrit mantra spirals and state classes without separate chakra overlay', () => {

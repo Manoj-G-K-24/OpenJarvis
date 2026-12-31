@@ -194,6 +194,7 @@ export interface ServerInfo {
   wake_word_enabled?: boolean;
   wake_word?: string;
   wake_word_threshold?: number;
+  conversation_timeout_seconds?: number;
   voice_id_enabled?: boolean;
   voice_id_threshold?: number;
   voice_id_min_seconds?: number;

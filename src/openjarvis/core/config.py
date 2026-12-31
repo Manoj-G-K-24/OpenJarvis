@@ -1659,6 +1659,8 @@ class SpeechConfig:
     wake_word_enabled: bool = False
     wake_word: str = "hey_jarvis"
     wake_word_threshold: float = 0.5
+    # Stay awake for follow-up questions after wake word / spoken reply.
+    conversation_timeout_seconds: float = 60.0
     # Optional offline ONNX speaker ID (sherpa-onnx, zero PyTorch).
     voice_id_enabled: bool = False
     voice_id_threshold: float = 0.65
