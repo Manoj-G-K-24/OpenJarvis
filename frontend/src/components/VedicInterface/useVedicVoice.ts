@@ -5,13 +5,34 @@ const TARGET_SAMPLE_RATE = 16000;
 const MIN_SPEECH_THRESHOLD = 0.018;
 const NOISE_FLOOR_MULTIPLIER = 2.6;
 const MIN_SPEECH_DURATION_MS = 320;
-const MIN_ACTIVE_FRAMES = 2; // ignore single-frame clicks/pops
-const PRE_ROLL_CHUNKS = 3; // keep audio before speech onset so first syllable isn't clipped
+const MIN_ACTIVE_FRAMES = 2;
+const PRE_ROLL_CHUNKS = 3;
 const MAX_RECORD_MS = 30000;
-const RESUME_COOLDOWN_MS = 350; // avoid trailing speaker echo
-const AWAKE_TIMEOUT_MS = 12000; // return to waiting if nothing asked after wake phrase
+const RESUME_COOLDOWN_MS = 350;
+const AWAKE_TIMEOUT_MS = 12000;
 
 export type WakePhase = 'disabled' | 'waiting' | 'awake';
+
+export interface VoiceIdVerifyResult {
+  verified: boolean;
+  score: number;
+  threshold: number;
+  enrolled: boolean;
+  sample_count: number;
+  duration_seconds: number;
+  reason: string;
+}
+
+export interface VoiceIdStatus {
+  available: boolean;
+  enabled: boolean;
+  enrolled: boolean;
+  sample_count: number;
+  required_samples: number;
+  threshold: number;
+  min_seconds: number;
+  reason?: string;
+}
 
 function formatWakeLabel(wakeWord: string): string {
   const words = (wakeWord || 'hey_jarvis')
@@ -33,7 +54,6 @@ function stripWakePhrase(transcript: string, wakeWord: string): string {
   const fullRe = new RegExp(`^\\s*${escaped}[\\s,.:;!?-]*`, 'i');
   let cleaned = transcript.replace(fullRe, '').trim();
   if (cleaned === transcript.trim() && words.length > 1) {
-    // Also tolerate Whisper transcribing slight variants like "hey, jarvis" or just "jarvis"
     const tail = words[words.length - 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const tailRe = new RegExp(`^\\s*(?:hey[\\s,]+)?${tail}[\\s,.:;!?-]*`, 'i');
     cleaned = transcript.replace(tailRe, '').trim();
@@ -113,19 +133,21 @@ interface UseVedicVoiceOptions {
   sttAvailable: boolean | null;
   wakeWordEnabled: boolean;
   wakeWord: string;
+  voiceIdEnabled: boolean;
+  onVoiceIdResult?: (result: VoiceIdVerifyResult) => void;
   onTranscript: (text: string, timings: { sttMs: number; eosAt: number }) => void;
   onError: (message: string) => void;
   onFirstAudio?: (msFromEosOrSend: number) => void;
 }
 
 /**
- * Hands-free continuous local voice loop with optional offline wake-word gating.
- * - When wakeWordEnabled is true:
- *   1. Shows "Waiting for Hey Jarvis" and ignores unrelated speech/noise via /v1/speech/wake/detect.
- *   2. Works both when pausing after "Hey Jarvis" AND when asking in one breath.
- *   3. Takes one question, answers aloud, then returns to waiting.
- * - Never listens while thinking, transcribing, or speaking (+350 ms cooldown).
- * - Local faster-whisper, Piper, and openWakeWord only; zero saved recordings.
+ * Hands-free continuous local voice loop with:
+ * - Optional offline wake-word gating (openWakeWord ONNX).
+ * - Optional offline speaker verification (sherpa-onnx CAM++ ONNX).
+ *   When enabled, verifies BEFORE transcribing or answering — including the
+ *   one-breath wake-word case. Very short clips are rejected by default.
+ * - Enrollment/re-learn capture using the exact same mic & pipeline.
+ * - Local faster-whisper, Piper, openWakeWord, sherpa-onnx only; zero saved recordings.
  */
 export function useVedicVoice({
   silenceSeconds,
@@ -133,6 +155,8 @@ export function useVedicVoice({
   sttAvailable,
   wakeWordEnabled,
   wakeWord,
+  voiceIdEnabled,
+  onVoiceIdResult,
   onTranscript,
   onError,
   onFirstAudio,
@@ -143,6 +167,7 @@ export function useVedicVoice({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isAwake, setIsAwake] = useState(false);
+  const [isEnrolling, setIsEnrolling] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
   const isMutedRef = useRef(isMuted);
@@ -161,9 +186,17 @@ export function useVedicVoice({
   wakeEnabledRef.current = wakeWordEnabled;
   const wakeWordRef = useRef(wakeWord);
   wakeWordRef.current = wakeWord;
+  const voiceIdEnabledRef = useRef(voiceIdEnabled);
+  voiceIdEnabledRef.current = voiceIdEnabled;
   const isAwakeRef = useRef(isAwake);
   isAwakeRef.current = isAwake;
   const awakeTimerRef = useRef<number | null>(null);
+
+  // Enrollment capture intercept (uses the exact same active mic!)
+  const enrollModeRef = useRef<{
+    reset: boolean;
+    resolve: (res: { ok: boolean; error?: string; status?: VoiceIdStatus }) => void;
+  } | null>(null);
 
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
@@ -171,6 +204,8 @@ export function useVedicVoice({
   onErrorRef.current = onError;
   const onFirstAudioRef = useRef(onFirstAudio);
   onFirstAudioRef.current = onFirstAudio;
+  const onVoiceIdResultRef = useRef(onVoiceIdResult);
+  onVoiceIdResultRef.current = onVoiceIdResult;
 
   const micCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -365,7 +400,6 @@ export function useVedicVoice({
     ttsPlayingRef.current = false;
     cooldownUntilRef.current = performance.now() + RESUME_COOLDOWN_MS;
     setIsSpeaking(false);
-    // After answering one question aloud, return to waiting for wake word.
     returnToWaiting();
   }, [playWavBlob, returnToWaiting]);
 
@@ -406,50 +440,119 @@ export function useVedicVoice({
     }
   }, []);
 
+  const verifySpeaker = useCallback(
+    async (wavBlob: Blob): Promise<VoiceIdVerifyResult | null> => {
+      try {
+        const res = await fetch('/v1/speech/voice-id/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'audio/wav' },
+          body: wavBlob,
+        });
+        if (!res.ok) {
+          return null;
+        }
+        const data = (await res.json()) as VoiceIdVerifyResult;
+        onVoiceIdResultRef.current?.(data);
+        return data;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
   const processUtterance = useCallback(
     async (chunks: Float32Array[], eosAt: number, speechMs: number) => {
       if (chunks.length === 0 || speechMs < MIN_SPEECH_DURATION_MS) return;
-      if (sttAvailableRef.current === false) return;
 
       const wavBlob = encodeWav(chunks, TARGET_SAMPLE_RATE);
+
+      // Enrollment intercept: send straight to enroll/relearn (never saves audio)
+      if (enrollModeRef.current) {
+        const pending = enrollModeRef.current;
+        enrollModeRef.current = null;
+        setIsTranscribing(true);
+        try {
+          const endpoint = pending.reset
+            ? '/v1/speech/voice-id/relearn'
+            : '/v1/speech/voice-id/enroll';
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'audio/wav' },
+            body: wavBlob,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            pending.resolve({ ok: false, error: data?.detail || `HTTP ${res.status}` });
+          } else {
+            pending.resolve({ ok: true, status: { available: true, enabled: voiceIdEnabledRef.current, ...data } });
+          }
+        } catch (err) {
+          pending.resolve({ ok: false, error: err instanceof Error ? err.message : 'Enrollment failed' });
+        } finally {
+          setIsEnrolling(false);
+          setIsTranscribing(false);
+          cooldownUntilRef.current = performance.now() + RESUME_COOLDOWN_MS;
+        }
+        return;
+      }
+
+      if (sttAvailableRef.current === false) return;
+
       setIsTranscribing(true);
       const t0 = performance.now();
 
       try {
-        // Wake-word gate: when enabled and waiting, score with openWakeWord first.
+        // Wake-word gate (if enabled and waiting)
+        let isWakeClip = false;
         if (wakeEnabledRef.current && !isAwakeRef.current) {
           const detected = await checkWakeWord(wavBlob);
           if (!detected) {
-            return; // silently keep waiting for "Hey Jarvis"
+            return;
           }
-          // Wake phrase detected! Transcribe the same clip in case the user asked in one breath.
-          const res = await transcribeAudio(wavBlob, 'recording.wav', { language: 'en' });
-          const sttMs = performance.now() - t0;
-          const question = stripWakePhrase((res.text || '').trim(), wakeWordRef.current);
+          isWakeClip = true;
+        }
+
+        // Voice ID gate: ALWAYS verify BEFORE transcribing or answering,
+        // including in the one-breath wake-word case!
+        if (voiceIdEnabledRef.current) {
+          const vr = await verifySpeaker(wavBlob);
+          if (!vr || !vr.verified) {
+            const msg =
+              vr?.reason === 'not_enrolled'
+                ? 'Voice ID is enabled, but no voice is enrolled yet. Open Voice ID to enroll 3 sentences.'
+                : vr?.reason === 'clip_too_short'
+                  ? `Clip too short for Voice ID (${vr.duration_seconds.toFixed(2)}s). Speak a slightly longer phrase.`
+                  : `Voice not recognized (score ${vr ? vr.score.toFixed(2) : '0.00'} / threshold ${vr ? vr.threshold.toFixed(2) : '?'}).`;
+            onErrorRef.current(msg);
+            returnToWaiting();
+            return;
+          }
+        }
+
+        // Verified (or Voice ID disabled) -> now transcribe locally
+        const res = await transcribeAudio(wavBlob, 'recording.wav', { language: 'en' });
+        const sttMs = performance.now() - t0;
+        const rawText = (res.text || '').trim();
+
+        if (isWakeClip) {
+          const question = stripWakePhrase(rawText, wakeWordRef.current);
           if (question.length >= 2) {
-            // One-breath: "Hey Jarvis, what time is it?" -> answer immediately, then wait again.
             returnToWaiting();
             onTranscriptRef.current(question, { sttMs, eosAt });
           } else {
-            // Pause after "Hey Jarvis": stay awake for the next utterance.
             enterAwake();
           }
           return;
         }
 
-        // Awake (or wake word disabled): transcribe one question and send to chat.
-        const res = await transcribeAudio(wavBlob, 'recording.wav', { language: 'en' });
-        const sttMs = performance.now() - t0;
-        const text = (res.text || '').trim();
-        if (text) {
+        if (rawText) {
           returnToWaiting();
-          onTranscriptRef.current(text, { sttMs, eosAt });
+          onTranscriptRef.current(rawText, { sttMs, eosAt });
         }
       } catch (err) {
         const msg =
-          err instanceof Error
-            ? `Local speech error: ${err.message}`
-            : 'Local speech error.';
+          err instanceof Error ? `Local speech error: ${err.message}` : 'Local speech error.';
         console.error('[VedicVoice]', msg, err);
         onErrorRef.current(msg);
       } finally {
@@ -457,11 +560,35 @@ export function useVedicVoice({
         setIsTranscribing(false);
       }
     },
-    [checkWakeWord, enterAwake, returnToWaiting],
+    [checkWakeWord, enterAwake, returnToWaiting, verifySpeaker],
   );
+
+  const captureNextEnrollSample = useCallback(
+    (reset = false): Promise<{ ok: boolean; error?: string; status?: VoiceIdStatus }> => {
+      unlockAudio();
+      if (isMutedRef.current) {
+        return Promise.resolve({ ok: false, error: 'Unmute the microphone first to enroll.' });
+      }
+      setIsEnrolling(true);
+      return new Promise((resolve) => {
+        enrollModeRef.current = { reset, resolve };
+      });
+    },
+    [unlockAudio],
+  );
+
+  const cancelEnrollCapture = useCallback(() => {
+    if (enrollModeRef.current) {
+      const pending = enrollModeRef.current;
+      enrollModeRef.current = null;
+      pending.resolve({ ok: false, error: 'Enrollment cancelled.' });
+    }
+    setIsEnrolling(false);
+  }, []);
 
   const cleanupMic = useCallback(() => {
     clearAwakeTimer();
+    cancelEnrollCapture();
     resetUtterance();
     preRollRef.current = [];
     if (processorRef.current) {
@@ -483,7 +610,7 @@ export function useVedicVoice({
     }
     setMicLive(false);
     setMicLevel(0);
-  }, [clearAwakeTimer, resetUtterance]);
+  }, [cancelEnrollCapture, clearAwakeTimer, resetUtterance]);
 
   const startHandsFreeMic = useCallback(async () => {
     if (micCtxRef.current || isMutedRef.current) return;
@@ -637,6 +764,7 @@ export function useVedicVoice({
     isTranscribing,
     isSpeaking,
     isAwake,
+    isEnrolling,
     wakePhase,
     wakeDisplayName: formatWakeLabel(wakeWord),
     micLevel,
@@ -645,5 +773,7 @@ export function useVedicVoice({
     startSpeechTurn,
     enqueueSentence,
     unlockAudio,
+    captureNextEnrollSample,
+    cancelEnrollCapture,
   };
 }

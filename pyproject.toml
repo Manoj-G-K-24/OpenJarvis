@@ -210,6 +210,8 @@ speech-piper = ["piper-tts>=1.3"]
 # Optional offline wake-word detector (code Apache-2.0; hey_jarvis & bundled
 # feature-extractor models CC BY-NC-SA 4.0 — personal/non-commercial use only).
 speech-wake = ["openwakeword>=0.6"]
+# Optional offline ONNX speaker ID (sherpa-onnx Apache-2.0, zero PyTorch).
+speech-id = ["sherpa-onnx>=1.10"]
 eval-wandb = ["wandb>=0.17"]
 eval-sheets = ["gspread>=6.0", "google-auth>=2.0"]
 mining-pearl-cpu = [

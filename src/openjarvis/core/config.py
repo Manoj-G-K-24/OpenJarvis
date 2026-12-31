@@ -1659,6 +1659,11 @@ class SpeechConfig:
     wake_word_enabled: bool = False
     wake_word: str = "hey_jarvis"
     wake_word_threshold: float = 0.5
+    # Optional offline ONNX speaker ID (sherpa-onnx, zero PyTorch).
+    voice_id_enabled: bool = False
+    voice_id_threshold: float = 0.65
+    voice_id_model: str = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+    voice_id_min_seconds: float = 0.8
 
 
 @dataclass(slots=True)

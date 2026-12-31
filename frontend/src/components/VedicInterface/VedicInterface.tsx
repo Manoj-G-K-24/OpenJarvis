@@ -7,6 +7,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  ShieldCheck,
   SlidersHorizontal,
   Square,
   Terminal,
@@ -35,7 +36,11 @@ import {
   type AssistantVisualState,
   type PortalProjection,
 } from './MantraPortal';
-import { useVedicVoice } from './useVedicVoice';
+import {
+  useVedicVoice,
+  type VoiceIdStatus,
+  type VoiceIdVerifyResult,
+} from './useVedicVoice';
 import './vedic.css';
 
 interface ChatMessage {
@@ -68,6 +73,12 @@ export const VedicInterface: React.FC = () => {
   const [silenceSeconds, setSilenceSeconds] = useState<number>(1.8);
   const [wakeWordEnabled, setWakeWordEnabled] = useState<boolean>(false);
   const [wakeWord, setWakeWord] = useState<string>('hey_jarvis');
+  const [voiceIdEnabled, setVoiceIdEnabled] = useState<boolean>(false);
+  const [voiceIdPanelOpen, setVoiceIdPanelOpen] = useState<boolean>(false);
+  const [voiceIdStatus, setVoiceIdStatus] = useState<VoiceIdStatus | null>(null);
+  const [lastVoiceMatch, setLastVoiceMatch] = useState<VoiceIdVerifyResult | null>(null);
+  const [voiceIdNotice, setVoiceIdNotice] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'forget' | 'relearn' | null>(null);
 
   const [serverOk, setServerOk] = useState<boolean | null>(null);
   const [ollamaOk, setOllamaOk] = useState<boolean | null>(null);
@@ -128,20 +139,27 @@ export const VedicInterface: React.FC = () => {
       if (info.wake_word) {
         setWakeWord(info.wake_word);
       }
+      if (typeof info.voice_id_enabled === 'boolean') {
+        setVoiceIdEnabled(info.voice_id_enabled);
+      }
     } catch {
       setServerOk(false);
       setOllamaOk(false);
       return;
     }
 
-    const [healthy, stt, tts] = await Promise.all([
+    const [healthy, stt, tts, vid] = await Promise.all([
       checkHealth().catch(() => false),
       fetchSpeechHealth().catch(() => ({ available: false })),
       fetchTtsHealth().catch(() => ({ available: false })),
+      fetch('/v1/speech/voice-id/health')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ]);
     setOllamaOk(healthy);
     setSttAvailable(stt.available);
     setTtsAvailable(tts.available);
+    if (vid) setVoiceIdStatus(vid as VoiceIdStatus);
   }, []);
 
   useEffect(() => {
@@ -178,6 +196,8 @@ export const VedicInterface: React.FC = () => {
     sttAvailable,
     wakeWordEnabled,
     wakeWord,
+    voiceIdEnabled,
+    onVoiceIdResult: (res) => setLastVoiceMatch(res),
     onTranscript: (text, timings) => {
       setErrorMsg(null);
       void sendMessageRef.current?.(text, timings);
@@ -185,6 +205,53 @@ export const VedicInterface: React.FC = () => {
     onError: (msg) => setErrorMsg(msg),
     onFirstAudio: handleFirstAudio,
   });
+
+  const handleEnrollSample = useCallback(
+    async (reset = false) => {
+      setVoiceIdNotice(reset ? 'Speak sentence 1 of 3 to re-learn your voice…' : 'Speak a natural sentence into your mic…');
+      setConfirmAction(null);
+      const result = await voice.captureNextEnrollSample(reset);
+      if (!result.ok) {
+        setVoiceIdNotice(result.error || 'Could not capture voice sample.');
+        return;
+      }
+      if (result.status) {
+        const nextStatus = result.status;
+        setVoiceIdStatus((prev) => ({
+          available: true,
+          enabled: voiceIdEnabled,
+          threshold: prev?.threshold ?? 0.65,
+          min_seconds: prev?.min_seconds ?? 0.8,
+          enrolled: nextStatus.enrolled,
+          sample_count: nextStatus.sample_count,
+          required_samples: nextStatus.required_samples,
+        }));
+        const count = result.status.sample_count;
+        const req = result.status.required_samples;
+        setVoiceIdNotice(
+          result.status.enrolled
+            ? `Enrolled (${count}/${req} samples). Ready for verification.`
+            : `Saved sample ${count}/${req}. Speak another sentence.`,
+        );
+      }
+    },
+    [voice, voiceIdEnabled],
+  );
+
+  const handleForgetVoice = useCallback(async () => {
+    setConfirmAction(null);
+    try {
+      const res = await fetch('/v1/speech/voice-id/forget', { method: 'POST' });
+      const data = await res.json();
+      setVoiceIdStatus((prev) =>
+        prev ? { ...prev, enrolled: false, sample_count: 0, ...data } : prev,
+      );
+      setLastVoiceMatch(null);
+      setVoiceIdNotice('Voiceprint deleted.');
+    } catch {
+      setVoiceIdNotice('Failed to delete voiceprint.');
+    }
+  }, []);
 
   const ttsAvailableRef = useRef<boolean | null>(null);
   ttsAvailableRef.current = ttsAvailable;
@@ -583,6 +650,24 @@ export const VedicInterface: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => {
+              setVoiceIdPanelOpen((open) => !open);
+              setConfirmAction(null);
+            }}
+            aria-label="Voice ID settings"
+            title="Voice ID (enroll / re-learn / forget)"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer transition-colors"
+            style={{
+              backgroundColor: voiceIdPanelOpen ? 'var(--h-primary)' : 'var(--h-surface-high)',
+              color: voiceIdPanelOpen ? 'var(--h-on-primary)' : 'var(--h-tertiary)',
+              border: '1px solid rgba(174, 210, 255, 0.4)',
+            }}
+          >
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTranscriptOpen((open) => !open)}
             aria-label={transcriptOpen ? 'Hide transcript' : 'Show transcript'}
             title={transcriptOpen ? 'Hide transcript' : 'Show transcript'}
@@ -776,6 +861,170 @@ export const VedicInterface: React.FC = () => {
           </button>
         </form>
       </main>
+
+      {/* Compact Voice ID Panel (Enroll 3 sentences, Re-learn / Forget with confirmation, live score) */}
+      {voiceIdPanelOpen && (
+        <aside
+          aria-label="Voice ID controls"
+          className="fixed left-4 top-20 z-30 w-80 max-w-[90vw] rounded-2xl flex flex-col overflow-hidden"
+          style={{
+            backgroundColor: 'rgba(15, 13, 24, 0.94)',
+            border: '1px solid rgba(255, 198, 100, 0.38)',
+          }}
+        >
+          <div
+            className="flex items-center justify-between px-4 py-2.5 shrink-0"
+            style={{ borderBottom: '1px solid rgba(255, 198, 100, 0.18)' }}
+          >
+            <span className="hud-font-display text-lg font-semibold" style={{ color: 'var(--h-primary)' }}>
+              Voice ID (ONNX)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setVoiceIdPanelOpen(false);
+                setConfirmAction(null);
+              }}
+              aria-label="Close Voice ID panel"
+              className="p-1 rounded-full cursor-pointer"
+              style={{ color: 'var(--h-on-surface-variant)' }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-3.5 space-y-3 text-xs" style={{ color: 'var(--h-on-surface)' }}>
+            <div className="hud-font-mono space-y-1" style={{ color: 'var(--h-on-surface-variant)' }}>
+              <div>
+                Gate: <span style={{ color: voiceIdEnabled ? 'var(--h-success)' : 'var(--h-primary)' }}>
+                  {voiceIdEnabled ? 'ON' : 'OFF (set voice_id_enabled = true)'}
+                </span>
+              </div>
+              <div>
+                Enrolled: <span style={{ color: voiceIdStatus?.enrolled ? 'var(--h-success)' : 'var(--h-on-surface)' }}>
+                  {voiceIdStatus?.sample_count ?? 0} / {voiceIdStatus?.required_samples ?? 3} samples
+                </span>
+              </div>
+              <div>
+                Threshold: <span style={{ color: 'var(--h-tertiary)' }}>
+                  {(voiceIdStatus?.threshold ?? 0.65).toFixed(2)}
+                </span>
+              </div>
+              {lastVoiceMatch && (
+                <div>
+                  Last match:{' '}
+                  <span style={{ color: lastVoiceMatch.verified ? 'var(--h-success)' : 'var(--h-error)' }}>
+                    {lastVoiceMatch.score.toFixed(3)} ({lastVoiceMatch.reason})
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {voiceIdNotice && (
+              <div
+                className="px-2.5 py-2 rounded-lg leading-relaxed"
+                style={{
+                  backgroundColor: 'rgba(32, 30, 42, 0.9)',
+                  border: '1px solid rgba(174, 210, 255, 0.25)',
+                  color: 'var(--h-tertiary)',
+                }}
+              >
+                {voiceIdNotice}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={voice.isEnrolling || voice.isMuted}
+                onClick={() => void handleEnrollSample(false)}
+                className="flex-1 px-3 py-2 rounded-full font-bold cursor-pointer disabled:opacity-45"
+                style={{
+                  backgroundColor: 'var(--h-primary)',
+                  color: 'var(--h-on-primary)',
+                }}
+              >
+                {voice.isEnrolling ? 'Listening…' : 'Record Sample'}
+              </button>
+
+              {voice.isEnrolling && (
+                <button
+                  type="button"
+                  onClick={voice.cancelEnrollCapture}
+                  className="px-3 py-2 rounded-full font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--h-surface-high)',
+                    color: 'var(--h-on-surface)',
+                    border: '1px solid rgba(174, 210, 255, 0.3)',
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-1" style={{ borderTop: '1px solid rgba(174, 210, 255, 0.14)' }}>
+              {confirmAction === 'relearn' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleEnrollSample(true)}
+                  className="flex-1 px-3 py-1.5 rounded-full font-bold cursor-pointer"
+                  style={{ backgroundColor: 'var(--h-tertiary)', color: 'var(--h-on-tertiary)' }}
+                >
+                  Confirm Re-learn
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={voice.isEnrolling}
+                  onClick={() => setConfirmAction('relearn')}
+                  className="flex-1 px-3 py-1.5 rounded-full font-bold cursor-pointer disabled:opacity-45"
+                  style={{
+                    backgroundColor: 'var(--h-surface-high)',
+                    color: 'var(--h-tertiary)',
+                    border: '1px solid rgba(174, 210, 255, 0.3)',
+                  }}
+                >
+                  Re-learn
+                </button>
+              )}
+
+              {confirmAction === 'forget' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleForgetVoice()}
+                  className="flex-1 px-3 py-1.5 rounded-full font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--h-error-container)',
+                    color: 'var(--h-error)',
+                    border: '1px solid rgba(255, 180, 171, 0.5)',
+                  }}
+                >
+                  Confirm Forget
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={voice.isEnrolling || (voiceIdStatus?.sample_count ?? 0) === 0}
+                  onClick={() => setConfirmAction('forget')}
+                  className="flex-1 px-3 py-1.5 rounded-full font-bold cursor-pointer disabled:opacity-45"
+                  style={{
+                    backgroundColor: 'var(--h-surface-high)',
+                    color: 'var(--h-error)',
+                    border: '1px solid rgba(255, 180, 171, 0.3)',
+                  }}
+                >
+                  Forget
+                </button>
+              )}
+            </div>
+
+            <p className="text-[11px] leading-snug" style={{ color: 'var(--h-on-surface-variant)' }}>
+              Stores only a numeric embedding outside Git. Audio is never saved. Typed chat always works.
+            </p>
+          </div>
+        </aside>
+      )}
 
       {/* Slim Hideable Right Transcript Drawer */}
       {transcriptOpen && (

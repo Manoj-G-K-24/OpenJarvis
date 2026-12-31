@@ -1288,6 +1288,113 @@ async def wake_detect(request: Request):
     }
 
 
+async def _resolve_speaker_verifier(request: Request):
+    """Lazily resolve and cache the offline sherpa-onnx speaker verifier."""
+    app = request.app
+    if getattr(app.state, "speaker_resolved", False):
+        return getattr(app.state, "speaker_verifier", None)
+
+    def _init():
+        from openjarvis.speech.speaker_id import SpeakerVerifier
+
+        config = getattr(app.state, "config", None)
+        if config is None:
+            from openjarvis.core.config import load_config
+
+            config = load_config()
+        speech = getattr(config, "speech", None)
+        return SpeakerVerifier(
+            model_name=getattr(
+                speech,
+                "voice_id_model",
+                "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+            ),
+            threshold=float(getattr(speech, "voice_id_threshold", 0.65)),
+            min_seconds=float(getattr(speech, "voice_id_min_seconds", 0.8)),
+        )
+
+    verifier = await asyncio.to_thread(_init)
+    app.state.speaker_verifier = verifier
+    app.state.speaker_resolved = True
+    return verifier
+
+
+@speech_router.get("/voice-id/health")
+async def voice_id_health(request: Request):
+    """Report Voice ID (sherpa-onnx) availability and enrollment status."""
+    config = getattr(request.app.state, "config", None)
+    speech = getattr(config, "speech", None) if config else None
+    enabled = bool(getattr(speech, "voice_id_enabled", False))
+    verifier = await _resolve_speaker_verifier(request)
+    if verifier is None:
+        return {"available": False, "enabled": enabled}
+    available = await asyncio.to_thread(verifier.health)
+    payload = {
+        "available": available,
+        "enabled": enabled,
+        **verifier.status(),
+    }
+    if not available and verifier.last_error():
+        payload["reason"] = verifier.last_error()
+    return payload
+
+
+@speech_router.post("/voice-id/enroll")
+async def voice_id_enroll(request: Request, reset: bool = False):
+    """Enroll an in-memory voice sample (saves embedding only, never audio)."""
+    verifier = await _resolve_speaker_verifier(request)
+    if verifier is None:
+        raise HTTPException(status_code=501, detail="Voice ID verifier not available")
+    audio_bytes = await request.body()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Missing audio body")
+    try:
+        return await asyncio.to_thread(verifier.enroll, audio_bytes, reset=reset)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+
+
+@speech_router.post("/voice-id/relearn")
+async def voice_id_relearn(request: Request):
+    """Reset the existing voiceprint and start enrollment with the new sample."""
+    return await voice_id_enroll(request, reset=True)
+
+
+@speech_router.post("/voice-id/forget")
+async def voice_id_forget(request: Request):
+    """Delete the stored speaker embedding from disk."""
+    verifier = await _resolve_speaker_verifier(request)
+    if verifier is None:
+        raise HTTPException(status_code=501, detail="Voice ID verifier not available")
+    return await asyncio.to_thread(verifier.forget)
+
+
+@speech_router.post("/voice-id/verify")
+async def voice_id_verify(request: Request):
+    """Verify an in-memory 16 kHz mono WAV/PCM clip against the enrolled voice."""
+    verifier = await _resolve_speaker_verifier(request)
+    if verifier is None:
+        raise HTTPException(status_code=501, detail="Voice ID verifier not available")
+    audio_bytes = await request.body()
+    try:
+        result = await asyncio.to_thread(verifier.verify, audio_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    return {
+        "verified": result.verified,
+        "score": result.score,
+        "threshold": result.threshold,
+        "enrolled": result.enrolled,
+        "sample_count": result.sample_count,
+        "duration_seconds": result.duration_seconds,
+        "reason": result.reason,
+    }
+
+
 # ---- Feedback routes ----
 
 feedback_router = APIRouter(prefix="/v1/feedback", tags=["feedback"])
