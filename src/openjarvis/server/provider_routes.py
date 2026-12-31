@@ -6,13 +6,14 @@ Raw API keys are NEVER logged or returned in responses.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import time
 from typing import Any, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -20,10 +21,12 @@ from openjarvis.core.provider_keys import (
     PROVIDER_MAP,
     get_active_provider_config,
     get_provider_key,
+    get_voice_settings,
     list_provider_status,
     remove_provider_key,
     set_active_provider,
     set_provider_key,
+    set_voice_settings,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,6 +41,26 @@ class SaveKeyBody(BaseModel):
 
 class UseProviderBody(BaseModel):
     model: Optional[str] = None
+
+
+class VoiceSettingsBody(BaseModel):
+    reply_language: Optional[str] = None
+    tts_mode: Optional[str] = None
+    stt_mode: Optional[str] = None
+    gemini_voice: Optional[str] = None
+
+
+class GeminiTtsBody(BaseModel):
+    text: str
+    voice: Optional[str] = None
+
+
+KANNADA_SYSTEM_INSTRUCTION = (
+    "You understand English, Kannada, and mixed English-Kannada speech. "
+    "Reply like a warm, helpful friend in simple, everyday spoken Kannada script ONLY "
+    "(do NOT include Latin transliteration or Devanagari). "
+    "You may keep technical terms in English when that feels natural."
+)
 
 
 @provider_router.get("")
@@ -179,11 +202,17 @@ async def test_provider(provider_id: str):
 # ---------------------------------------------------------------------------
 
 
-def _build_system_prompt(request: Request) -> str:
+def _build_system_prompt(request: Request, reply_language: Optional[str] = None) -> str:
     config = getattr(request.app.state, "config", None)
-    if config is not None:
-        return getattr(config.agent, "default_system_prompt", "") or ""
-    return "You are Krishna, a helpful personal AI assistant."
+    base = (
+        getattr(config.agent, "default_system_prompt", "") or ""
+        if config is not None
+        else "You are Krishna, a helpful personal AI assistant."
+    )
+    lang = reply_language or get_voice_settings().get("reply_language", "en")
+    if lang == "kn":
+        return f"{base}\n\n{KANNADA_SYSTEM_INSTRUCTION}".strip()
+    return base
 
 
 async def _call_gemini(
@@ -293,7 +322,8 @@ async def routed_chat(request: Request):
     """
     body = await request.json()
     messages = body.get("messages") or []
-    system_prompt = _build_system_prompt(request)
+    reply_language = body.get("reply_language")
+    system_prompt = _build_system_prompt(request, reply_language=reply_language)
     active = get_active_provider_config()
 
     async def _stream():
@@ -411,3 +441,180 @@ async def routed_chat(request: Request):
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Language & Gemini Male Voice TTS / Multilingual STT (no saved audio)
+# ---------------------------------------------------------------------------
+
+GEMINI_TTS_MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
+GEMINI_STT_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+
+
+@provider_router.get("/voice-settings")
+async def read_voice_settings():
+    """Return current language and voice routing preferences."""
+    return {
+        **get_voice_settings(),
+        "gemini_configured": bool(get_provider_key("gemini")),
+    }
+
+
+@provider_router.post("/voice-settings")
+async def update_voice_settings(body: VoiceSettingsBody):
+    """Persist language and voice routing preferences outside Git."""
+    try:
+        updated = set_voice_settings(
+            reply_language=body.reply_language,
+            tts_mode=body.tts_mode,
+            stt_mode=body.stt_mode,
+            gemini_voice=body.gemini_voice,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        **updated,
+        "gemini_configured": bool(get_provider_key("gemini")),
+    }
+
+
+async def _call_gemini_tts(api_key: str, model: str, text: str, voice: str) -> bytes:
+    payload = {
+        "contents": [{"parts": [{"text": text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice},
+                }
+            },
+        },
+    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    async with httpx.AsyncClient(timeout=18.0) as client:
+        r = await client.post(url, params={"key": api_key}, json=payload)
+    if r.status_code == 429:
+        raise RuntimeError("rate_limit_429")
+    if r.status_code == 503:
+        raise RuntimeError("high_demand_503")
+    if r.status_code != 200:
+        raise RuntimeError(f"gemini_tts_http_{r.status_code}")
+    data = r.json()
+    parts = (
+        data.get("candidates", [{}])[0]
+        .get("content", {})
+        .get("parts", [])
+    )
+    inline = parts[0].get("inlineData", {}) if parts else {}
+    b64 = inline.get("data", "")
+    if not b64:
+        raise RuntimeError("gemini_tts_empty_audio")
+    return base64.b64decode(b64)
+
+
+@provider_router.post("/tts")
+async def gemini_tts(body: GeminiTtsBody):
+    """Synthesize text using Gemini male voice (audio/wav), falling back via HTTP 503."""
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Missing 'text'")
+    vs = get_voice_settings()
+    if vs["tts_mode"] == "piper":
+        raise HTTPException(status_code=503, detail="Cloud TTS disabled (piper mode).")
+    api_key = get_provider_key("gemini")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="No Gemini key configured.")
+
+    voice = body.voice or vs["gemini_voice"]
+    last_err = ""
+    for model in GEMINI_TTS_MODELS:
+        try:
+            wav_bytes = await _call_gemini_tts(api_key, model, text, voice)
+            return Response(
+                content=wav_bytes,
+                media_type="audio/wav",
+                headers={"X-TTS-Source": f"gemini:{model}", "X-Voice-Id": voice},
+            )
+        except Exception as exc:
+            last_err = str(exc).strip() or type(exc).__name__
+            logger.warning("Gemini TTS failed on %s (%s)", model, last_err)
+    raise HTTPException(
+        status_code=503,
+        detail=f"Gemini TTS unavailable ({last_err}).",
+    )
+
+
+async def _call_gemini_stt(api_key: str, model: str, audio_bytes: bytes, mime_type: str) -> str:
+    b64 = base64.b64encode(audio_bytes).decode("ascii")
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": (
+                            "Transcribe this speech accurately. The speaker may use English, "
+                            "Kannada, or a mix of both. Write Kannada words in Kannada script "
+                            "and English words in English. Return ONLY the transcript text, "
+                            "or an empty string if there is no clear speech."
+                        )
+                    },
+                    {
+                        "inlineData": {
+                            "mimeType": mime_type,
+                            "data": b64,
+                        }
+                    },
+                ]
+            }
+        ]
+    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    async with httpx.AsyncClient(timeout=18.0) as client:
+        r = await client.post(url, params={"key": api_key}, json=payload)
+    if r.status_code == 429:
+        raise RuntimeError("rate_limit_429")
+    if r.status_code == 503:
+        raise RuntimeError("high_demand_503")
+    if r.status_code != 200:
+        raise RuntimeError(f"gemini_stt_http_{r.status_code}")
+    data = r.json()
+    candidates = data.get("candidates") or []
+    parts = (candidates[0].get("content", {}).get("parts") or []) if candidates else []
+    return "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+
+
+@provider_router.post("/stt")
+async def gemini_stt(request: Request):
+    """Transcribe in-memory audio using Gemini (EN + KN + mixed), never saved to disk."""
+    vs = get_voice_settings()
+    if vs["stt_mode"] == "local":
+        raise HTTPException(status_code=503, detail="Cloud STT disabled (local mode).")
+    api_key = get_provider_key("gemini")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="No Gemini key configured.")
+
+    form = await request.form()
+    audio_file = form.get("file")
+    if audio_file is None:
+        raise HTTPException(status_code=400, detail="Missing 'file' field")
+    audio_bytes = await audio_file.read()
+    if not audio_bytes:
+        return {"text": "", "language": vs["reply_language"], "source": "gemini"}
+    mime_type = getattr(audio_file, "content_type", None) or "audio/wav"
+
+    last_err = ""
+    for model in GEMINI_STT_MODELS:
+        try:
+            text = await _call_gemini_stt(api_key, model, audio_bytes, mime_type)
+            return {
+                "text": text,
+                "language": vs["reply_language"],
+                "source": f"gemini:{model}",
+            }
+        except Exception as exc:
+            last_err = str(exc).strip() or type(exc).__name__
+            logger.warning("Gemini STT failed on %s (%s)", model, last_err)
+    raise HTTPException(
+        status_code=503,
+        detail=f"Gemini STT unavailable ({last_err}).",
+    )

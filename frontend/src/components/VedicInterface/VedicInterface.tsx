@@ -84,6 +84,10 @@ export const VedicInterface: React.FC = () => {
   const [providerModalOpen, setProviderModalOpen] = useState<boolean>(false);
   const [chatSource, setChatSource] = useState<'cloud' | 'local'>('local');
   const [activeProviderName, setActiveProviderName] = useState<string>('ollama');
+  const [replyLanguage, setReplyLanguage] = useState<'en' | 'kn'>('en');
+  const [ttsMode, setTtsMode] = useState<'auto' | 'gemini' | 'piper'>('auto');
+  const [sttMode, setSttMode] = useState<'auto' | 'gemini' | 'local'>('auto');
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean>(false);
 
   const [serverOk, setServerOk] = useState<boolean | null>(null);
   const [ollamaOk, setOllamaOk] = useState<boolean | null>(null);
@@ -159,7 +163,7 @@ export const VedicInterface: React.FC = () => {
       return;
     }
 
-    const [healthy, stt, tts, vid, prov] = await Promise.all([
+    const [healthy, stt, tts, vid, prov, vs] = await Promise.all([
       checkHealth().catch(() => false),
       fetchSpeechHealth().catch(() => ({ available: false })),
       fetchTtsHealth().catch(() => ({ available: false })),
@@ -167,6 +171,9 @@ export const VedicInterface: React.FC = () => {
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
       fetch('/v1/providers')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('/v1/providers/voice-settings')
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
     ]);
@@ -178,6 +185,12 @@ export const VedicInterface: React.FC = () => {
       setChatSource(prov.active.is_cloud ? 'cloud' : 'local');
       setActiveProviderName(prov.active.provider || 'ollama');
       if (prov.active.model) setModelName(prov.active.model);
+    }
+    if (vs) {
+      if (vs.reply_language === 'kn' || vs.reply_language === 'en') setReplyLanguage(vs.reply_language);
+      if (vs.tts_mode) setTtsMode(vs.tts_mode);
+      if (vs.stt_mode) setSttMode(vs.stt_mode);
+      setGeminiConfigured(Boolean(vs.gemini_configured));
     }
   }, []);
 
@@ -209,6 +222,8 @@ export const VedicInterface: React.FC = () => {
     ((text: string, voiceMeta?: { sttMs: number; eosAt: number }) => Promise<void>) | null
   >(null);
 
+  const preferCloudVoice = geminiConfigured && (ttsMode === 'gemini' || (ttsMode === 'auto' && replyLanguage === 'kn') || sttMode === 'gemini');
+
   const voice = useVedicVoice({
     silenceSeconds,
     conversationTimeoutSeconds,
@@ -217,6 +232,8 @@ export const VedicInterface: React.FC = () => {
     wakeWordEnabled,
     wakeWord,
     voiceIdEnabled,
+    replyLanguage,
+    preferCloudVoice,
     onVoiceIdResult: (res) => setLastVoiceMatch(res),
     onSleepPhrase: () => setErrorMsg(null),
     onTranscript: (text, timings) => {
@@ -339,6 +356,7 @@ export const VedicInterface: React.FC = () => {
           signal: ac.signal,
           body: JSON.stringify({
             model: modelName || undefined,
+            reply_language: replyLanguage,
             messages: historyPayload,
           }),
         });
@@ -660,6 +678,30 @@ export const VedicInterface: React.FC = () => {
 
         {/* Right Header Controls */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const next: 'en' | 'kn' = replyLanguage === 'en' ? 'kn' : 'en';
+              setReplyLanguage(next);
+              void fetch('/v1/providers/voice-settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reply_language: next }),
+              });
+            }}
+            aria-label="Toggle reply language between English and Kannada"
+            title={replyLanguage === 'kn' ? 'Reply language: Kannada (click for English)' : 'Reply language: English (click for Kannada)'}
+            className="inline-flex items-center justify-center px-3 h-10 rounded-full text-xs font-bold cursor-pointer transition-colors"
+            style={{
+              backgroundColor: replyLanguage === 'kn' ? 'var(--h-primary)' : 'var(--h-surface-high)',
+              color: replyLanguage === 'kn' ? 'var(--h-on-primary)' : 'var(--h-tertiary)',
+              border: '1px solid rgba(174, 210, 255, 0.4)',
+            }}
+            data-testid="language-toggle"
+          >
+            {replyLanguage === 'kn' ? 'ಕನ್ನಡ' : 'EN'}
+          </button>
+
           <button
             type="button"
             onClick={() => (voice.isSpeaking ? voice.stopPlayback() : handleMicToggle())}
@@ -1158,7 +1200,10 @@ export const VedicInterface: React.FC = () => {
       {/* Provider & API Key Settings Modal */}
       {providerModalOpen && (
         <ProviderSettingsModal
-          onClose={() => setProviderModalOpen(false)}
+          onClose={() => {
+            setProviderModalOpen(false);
+            void refreshStatus();
+          }}
           onActiveChange={(active) => {
             setChatSource(active.is_cloud ? 'cloud' : 'local');
             setActiveProviderName(active.provider);

@@ -28,3 +28,15 @@
    - Reply time is displayed.
 7. Temporarily enter an invalid key (or switch offline) and send a message; confirm it **automatically falls back to local Ollama**, displays **`LOCAL`**, and tells you why it fell back.
 8. Switch back to your valid Gemini key (or Ollama) and verify **Remove** deletes the key cleanly.
+
+---
+
+## Phase 2 (`feature/kannada-voice`) — Kannada & Male Voice
+1. Hard-refresh (`Ctrl+Shift+R`) at `http://127.0.0.1:8000`.
+2. Click the **`EN`** button in the top bar so it switches to **`ಕನ್ನಡ`**.
+3. Open **Settings (sliders)** and confirm the **Language & Male Voice (Phase 2)** panel shows Language (`English` / `Kannada`), Voice (`Charon`, `Orus`, `Puck`, `Fenrir`, `Enceladus`), TTS mode, and STT mode.
+4. Ask a question in **English** or **Kannada** (typed or spoken):
+   - Confirm Krishna replies in simple, everyday **Kannada script** (no Latin transliteration).
+   - Confirm the reply plays in the **Gemini male voice (`Charon`)** without audio files saved locally.
+5. Switch back to **`EN`** and confirm normal English replies and local Piper voice still work.
+6. Set TTS mode to **Local Piper Only** and confirm offline fallback works cleanly.

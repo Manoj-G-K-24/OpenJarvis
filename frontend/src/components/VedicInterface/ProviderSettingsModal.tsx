@@ -30,10 +30,26 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
   const [statusMap, setStatusMap] = useState<Record<string, { ok: boolean; msg: string }>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [voiceSettings, setVoiceSettings] = useState<{
+    reply_language: 'en' | 'kn';
+    tts_mode: 'auto' | 'gemini' | 'piper';
+    stt_mode: 'auto' | 'gemini' | 'local';
+    gemini_voice: string;
+    available_voices: string[];
+  }>({
+    reply_language: 'en',
+    tts_mode: 'auto',
+    stt_mode: 'auto',
+    gemini_voice: 'Charon',
+    available_voices: ['Charon', 'Orus', 'Puck', 'Fenrir', 'Enceladus'],
+  });
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/v1/providers');
+      const [res, vsRes] = await Promise.all([
+        fetch('/v1/providers'),
+        fetch('/v1/providers/voice-settings').catch(() => null),
+      ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const list = (data.providers || []) as ProviderInfo[];
@@ -44,11 +60,25 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
       if (data.active && onActiveChange) {
         onActiveChange(data.active);
       }
+      if (vsRes && vsRes.ok) {
+        const vs = await vsRes.json();
+        setVoiceSettings((prev) => ({ ...prev, ...vs }));
+      }
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load providers.');
     }
   }, [onActiveChange]);
+
+  const updateVoiceSettings = async (patch: Partial<typeof voiceSettings>) => {
+    const next = { ...voiceSettings, ...patch };
+    setVoiceSettings(next);
+    await fetch('/v1/providers/voice-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).catch(() => {});
+  };
 
   useEffect(() => {
     void load();
@@ -181,6 +211,73 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
               {loadError}
             </div>
           )}
+
+          <div
+            className="rounded-xl p-3.5 space-y-2.5"
+            style={{ backgroundColor: '#1c1a25', border: '1px solid rgba(255, 198, 100, 0.35)' }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold" style={{ color: '#ffc664' }}>
+                Language &amp; Male Voice (Phase 2)
+              </span>
+              <span className="hud-font-mono text-[10px]" style={{ color: '#d4c4af' }}>
+                Gemini TTS → Piper fallback
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <label className="flex items-center gap-1.5">
+                <span style={{ color: '#d4c4af' }}>Language:</span>
+                <select
+                  value={voiceSettings.reply_language}
+                  onChange={(e) => void updateVoiceSettings({ reply_language: e.target.value as 'en' | 'kn' })}
+                  className="rounded-lg px-2 py-1 text-xs outline-none"
+                  style={{ backgroundColor: '#201e2a', border: '1px solid rgba(174,210,255,0.25)', color: '#e6e0f0' }}
+                >
+                  <option value="en">English</option>
+                  <option value="kn">Kannada (ಕನ್ನಡ)</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span style={{ color: '#d4c4af' }}>Voice:</span>
+                <select
+                  value={voiceSettings.gemini_voice}
+                  onChange={(e) => void updateVoiceSettings({ gemini_voice: e.target.value })}
+                  className="rounded-lg px-2 py-1 text-xs outline-none"
+                  style={{ backgroundColor: '#201e2a', border: '1px solid rgba(174,210,255,0.25)', color: '#e6e0f0' }}
+                >
+                  {voiceSettings.available_voices.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span style={{ color: '#d4c4af' }}>TTS:</span>
+                <select
+                  value={voiceSettings.tts_mode}
+                  onChange={(e) => void updateVoiceSettings({ tts_mode: e.target.value as 'auto' | 'gemini' | 'piper' })}
+                  className="rounded-lg px-2 py-1 text-xs outline-none"
+                  style={{ backgroundColor: '#201e2a', border: '1px solid rgba(174,210,255,0.25)', color: '#e6e0f0' }}
+                >
+                  <option value="auto">Auto (Gemini for KN, Piper for EN)</option>
+                  <option value="gemini">Gemini Male Voice</option>
+                  <option value="piper">Local Piper Only</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span style={{ color: '#d4c4af' }}>STT:</span>
+                <select
+                  value={voiceSettings.stt_mode}
+                  onChange={(e) => void updateVoiceSettings({ stt_mode: e.target.value as 'auto' | 'gemini' | 'local' })}
+                  className="rounded-lg px-2 py-1 text-xs outline-none"
+                  style={{ backgroundColor: '#201e2a', border: '1px solid rgba(174,210,255,0.25)', color: '#e6e0f0' }}
+                >
+                  <option value="auto">Auto (Gemini for KN, Whisper for EN)</option>
+                  <option value="gemini">Gemini (EN + KN mixed)</option>
+                  <option value="local">Local Whisper Only</option>
+                </select>
+              </label>
+            </div>
+          </div>
 
           {providers.map((p) => {
             const st = statusMap[p.id];

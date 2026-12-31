@@ -355,3 +355,63 @@ def list_provider_status(path: Optional[Path] = None) -> dict[str, dict[str, Any
             "free_tier_note": spec.free_tier_note,
         }
     return result
+
+
+# ---------------------------------------------------------------------------
+# Voice & language settings (Phase 2: English + Kannada, Gemini male voice)
+# ---------------------------------------------------------------------------
+
+ALLOWED_LANGUAGES = ("en", "kn")
+ALLOWED_TTS_MODES = ("auto", "gemini", "piper")
+ALLOWED_STT_MODES = ("auto", "gemini", "local")
+GEMINI_MALE_VOICES = ("Charon", "Orus", "Puck", "Fenrir", "Enceladus")
+
+
+def get_voice_settings(path: Optional[Path] = None) -> dict[str, Any]:
+    """Return persisted language and cloud/local speech preferences."""
+    data = _read_raw(path)
+    vs = data.get("voice_settings")
+    if not isinstance(vs, dict):
+        vs = {}
+    lang = vs.get("reply_language", "en")
+    tts_mode = vs.get("tts_mode", "auto")
+    stt_mode = vs.get("stt_mode", "auto")
+    gemini_voice = vs.get("gemini_voice", "Charon")
+    return {
+        "reply_language": lang if lang in ALLOWED_LANGUAGES else "en",
+        "tts_mode": tts_mode if tts_mode in ALLOWED_TTS_MODES else "auto",
+        "stt_mode": stt_mode if stt_mode in ALLOWED_STT_MODES else "auto",
+        "gemini_voice": gemini_voice if gemini_voice in GEMINI_MALE_VOICES else "Charon",
+        "available_voices": list(GEMINI_MALE_VOICES),
+    }
+
+
+def set_voice_settings(
+    *,
+    reply_language: Optional[str] = None,
+    tts_mode: Optional[str] = None,
+    stt_mode: Optional[str] = None,
+    gemini_voice: Optional[str] = None,
+    path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Persist language and cloud/local speech preferences outside Git."""
+    data = _read_raw(path)
+    vs = data.setdefault("voice_settings", {})
+    if reply_language is not None:
+        if reply_language not in ALLOWED_LANGUAGES:
+            raise ValueError(f"Unsupported reply_language: {reply_language}")
+        vs["reply_language"] = reply_language
+    if tts_mode is not None:
+        if tts_mode not in ALLOWED_TTS_MODES:
+            raise ValueError(f"Unsupported tts_mode: {tts_mode}")
+        vs["tts_mode"] = tts_mode
+    if stt_mode is not None:
+        if stt_mode not in ALLOWED_STT_MODES:
+            raise ValueError(f"Unsupported stt_mode: {stt_mode}")
+        vs["stt_mode"] = stt_mode
+    if gemini_voice is not None:
+        if gemini_voice not in GEMINI_MALE_VOICES:
+            raise ValueError(f"Unsupported gemini_voice: {gemini_voice}")
+        vs["gemini_voice"] = gemini_voice
+    _write_raw(data, path)
+    return get_voice_settings(path=path)

@@ -126,3 +126,60 @@ async def test_routed_chat_falls_back_to_ollama_on_429(tmp_path: Path) -> None:
     assert '"source": "local"' in r.text
     assert "limit reached" in r.text.lower()
     assert "Hello from local Ollama!" in r.text
+
+
+def test_voice_settings_roundtrip_and_validation(tmp_path: Path) -> None:
+    from openjarvis.core.provider_keys import get_voice_settings, set_voice_settings
+
+    store = tmp_path / "provider_keys.json"
+    defaults = get_voice_settings(path=store)
+    assert defaults["reply_language"] == "en"
+    assert defaults["gemini_voice"] == "Charon"
+
+    updated = set_voice_settings(
+        reply_language="kn",
+        tts_mode="gemini",
+        stt_mode="gemini",
+        gemini_voice="Orus",
+        path=store,
+    )
+    assert updated["reply_language"] == "kn"
+    assert updated["tts_mode"] == "gemini"
+    assert updated["stt_mode"] == "gemini"
+    assert updated["gemini_voice"] == "Orus"
+
+    with pytest.raises(ValueError, match="Unsupported reply_language"):
+        set_voice_settings(reply_language="fr", path=store)
+
+
+@pytest.mark.asyncio
+async def test_gemini_tts_and_kannada_prompt() -> None:
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from openjarvis.server.provider_routes import provider_router
+
+    app = FastAPI()
+    app.include_router(provider_router)
+
+    fake_vs = {
+        "reply_language": "kn",
+        "tts_mode": "auto",
+        "stt_mode": "auto",
+        "gemini_voice": "Charon",
+        "available_voices": ["Charon", "Orus"],
+    }
+    with (
+        patch("openjarvis.server.provider_routes.get_voice_settings", return_value=fake_vs),
+        patch("openjarvis.server.provider_routes.get_provider_key", return_value="fake-key"),
+        patch(
+            "openjarvis.server.provider_routes._call_gemini_tts",
+            new=AsyncMock(return_value=b"RIFFfakewav"),
+        ),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post("/v1/providers/tts", json={"text": "ನಮಸ್ಕಾರ"})
+    assert r.status_code == 200
+    assert r.content == b"RIFFfakewav"
+    assert r.headers["x-tts-source"].startswith("gemini:")
+    assert r.headers["x-voice-id"] == "Charon"

@@ -143,6 +143,8 @@ interface UseVedicVoiceOptions {
   wakeWordEnabled: boolean;
   wakeWord: string;
   voiceIdEnabled: boolean;
+  replyLanguage?: 'en' | 'kn';
+  preferCloudVoice?: boolean;
   onVoiceIdResult?: (result: VoiceIdVerifyResult) => void;
   onSleepPhrase?: () => void;
   onTranscript: (text: string, timings: { sttMs: number; eosAt: number }) => void;
@@ -167,6 +169,8 @@ export function useVedicVoice({
   wakeWordEnabled,
   wakeWord,
   voiceIdEnabled,
+  replyLanguage = 'en',
+  preferCloudVoice = false,
   onVoiceIdResult,
   onSleepPhrase,
   onTranscript,
@@ -202,6 +206,10 @@ export function useVedicVoice({
   wakeWordRef.current = wakeWord;
   const voiceIdEnabledRef = useRef(voiceIdEnabled);
   voiceIdEnabledRef.current = voiceIdEnabled;
+  const replyLangRef = useRef(replyLanguage);
+  replyLangRef.current = replyLanguage;
+  const preferCloudVoiceRef = useRef(preferCloudVoice);
+  preferCloudVoiceRef.current = preferCloudVoice;
   const isAwakeRef = useRef(isAwake);
   isAwakeRef.current = isAwake;
   const awakeTimerRef = useRef<number | null>(null);
@@ -405,10 +413,29 @@ export function useVedicVoice({
 
       const speakTurnId = turnIdRef.current;
       try {
-        const blob = await synthesizeSpeech(next.text, { signal: ac.signal });
+        let blob: Blob | null = null;
+        if (preferCloudVoiceRef.current || replyLangRef.current === 'kn') {
+          try {
+            const cloudRes = await fetch('/v1/providers/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: next.text }),
+              signal: ac.signal,
+            });
+            if (cloudRes.ok) {
+              blob = await cloudRes.blob();
+            }
+          } catch (cloudErr) {
+            if (cloudErr instanceof DOMException && cloudErr.name === 'AbortError') throw cloudErr;
+            /* fall back to local Piper below */
+          }
+        }
+        if (!blob || blob.size === 0) {
+          blob = await synthesizeSpeech(next.text, { signal: ac.signal });
+        }
         if (next.turnId !== turnIdRef.current) break;
         if (!blob || blob.size === 0) {
-          throw new Error('Piper returned empty audio.');
+          throw new Error('Voice synthesis returned empty audio.');
         }
         await playWavBlob(blob, next.turnId);
       } catch (err) {
@@ -566,10 +593,28 @@ export function useVedicVoice({
           }
         }
 
-        // Verified (or Voice ID disabled) -> now transcribe locally
-        const res = await transcribeAudio(wavBlob, 'recording.wav', { language: 'en' });
+        // Verified (or Voice ID disabled) -> transcribe (Gemini EN+KN if enabled, else local Whisper)
+        let rawText = '';
+        if (preferCloudVoiceRef.current || replyLangRef.current === 'kn') {
+          try {
+            const form = new FormData();
+            form.append('file', wavBlob, 'recording.wav');
+            const cloudRes = await fetch('/v1/providers/stt', { method: 'POST', body: form });
+            if (cloudRes.ok) {
+              const cloudData = (await cloudRes.json()) as { text?: string };
+              rawText = (cloudData.text || '').trim();
+            }
+          } catch {
+            /* fall back to local Whisper below */
+          }
+        }
+        if (!rawText) {
+          const res = await transcribeAudio(wavBlob, 'recording.wav', {
+            language: replyLangRef.current === 'kn' ? 'kn' : 'en',
+          });
+          rawText = (res.text || '').trim();
+        }
         const sttMs = performance.now() - t0;
-        const rawText = (res.text || '').trim();
 
         // Empty transcript (TV/ambient noise): do NOT reset the awake timer.
         if (!rawText) {
