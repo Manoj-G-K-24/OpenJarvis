@@ -40,3 +40,14 @@
    - Confirm the reply plays in the **Gemini male voice (`Charon`)** without audio files saved locally.
 5. Switch back to **`EN`** and confirm normal English replies and local Piper voice still work.
 6. Set TTS mode to **Local Piper Only** and confirm offline fallback works cleanly.
+
+---
+
+## Phase 3 (`feature/hey-krishna`) — "Hey Krishna" Wake Word
+1. In `C:\Users\manoj\.openjarvis\config.toml`, set `wake_word = "hey_krishna"` (keep `wake_word = "hey_jarvis"` anytime to switch back).
+2. Restart the server and hard-refresh (`Ctrl+Shift+R`) at `http://127.0.0.1:8000`.
+3. Confirm the top bar shows **`Waiting for Hey Krishna`**.
+4. Say **`"Hey Krishna"`** in your normal Indian English accent; confirm it switches to **`Awake · Listening`**.
+5. Test with a pause after `"Hey Krishna"` and in one breath (`"Hey Krishna what time is it?"`).
+6. Leave TV/fan noise on briefly to check for false triggers.
+7. Switch back to `wake_word = "hey_jarvis"` to verify fallback still works.

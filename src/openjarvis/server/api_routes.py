@@ -1210,25 +1210,34 @@ async def tts_health(request: Request):
 
 
 async def _resolve_wake_detector(request: Request):
-    """Lazily resolve and cache the offline openWakeWord detector."""
+    """Lazily resolve and cache the offline wake-word detector.
+
+    Uses ``SherpaKwsDetector`` (sherpa-onnx Zipformer KWS) for ``hey_krishna``
+    and keeps ``WakeWordDetector`` (openWakeWord) for ``hey_jarvis`` as a
+    switchable fallback.
+    """
     app = request.app
     if getattr(app.state, "wake_resolved", False):
         return getattr(app.state, "wake_detector", None)
 
     def _init():
-        from openjarvis.speech.wake_word import WakeWordDetector
-
         config = getattr(app.state, "config", None)
         if config is None:
             from openjarvis.core.config import load_config
 
             config = load_config()
         speech = getattr(config, "speech", None)
-        detector = WakeWordDetector(
-            wake_word=getattr(speech, "wake_word", "hey_jarvis"),
-            threshold=float(getattr(speech, "wake_word_threshold", 0.5)),
-        )
-        return detector if detector.health() else detector
+        ww = str(getattr(speech, "wake_word", "hey_jarvis") or "hey_jarvis").strip().lower()
+        threshold = float(getattr(speech, "wake_word_threshold", 0.5))
+        if "krishna" in ww:
+            from openjarvis.speech.kws_wake import SherpaKwsDetector
+
+            detector = SherpaKwsDetector(wake_word=ww, threshold=threshold)
+            return detector
+        from openjarvis.speech.wake_word import WakeWordDetector
+
+        detector = WakeWordDetector(wake_word=ww, threshold=threshold)
+        return detector
 
     detector = await asyncio.to_thread(_init)
     app.state.wake_detector = detector
