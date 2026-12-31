@@ -203,10 +203,12 @@ async def _call_gemini(
         payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=15.0) as client:
         r = await client.post(url, params={"key": api_key}, json=payload)
     if r.status_code == 429:
         raise RuntimeError("rate_limit_429")
+    if r.status_code == 503:
+        raise RuntimeError("high_demand_503")
     if r.status_code != 200:
         raise RuntimeError(f"gemini_http_{r.status_code}")
     data = r.json()
@@ -304,29 +306,59 @@ async def routed_chat(request: Request):
         if active["is_cloud"]:
             api_key = get_provider_key(active["provider"])
             if api_key:
-                try:
-                    pid = active["provider"]
-                    if pid == "gemini":
-                        reply_text = await _call_gemini(api_key, used_model, system_prompt, messages)
-                    elif pid == "claude":
-                        reply_text = await _call_claude(api_key, used_model, system_prompt, messages)
-                    elif pid == "openai":
-                        reply_text = await _call_openai_compat(
-                            "https://api.openai.com/v1", api_key, used_model, system_prompt, messages
+                pid = active["provider"]
+                # For Gemini, try primary Flash model first, then Flash-Lite fallback
+                candidates = (
+                    list(dict.fromkeys([used_model, "gemini-3.5-flash-lite"]))
+                    if pid == "gemini"
+                    else [used_model]
+                )
+                last_err = ""
+                for cand_model in candidates:
+                    try:
+                        if pid == "gemini":
+                            reply_text = await _call_gemini(
+                                api_key, cand_model, system_prompt, messages
+                            )
+                        elif pid == "claude":
+                            reply_text = await _call_claude(
+                                api_key, cand_model, system_prompt, messages
+                            )
+                        elif pid == "openai":
+                            reply_text = await _call_openai_compat(
+                                "https://api.openai.com/v1",
+                                api_key,
+                                cand_model,
+                                system_prompt,
+                                messages,
+                            )
+                        elif pid == "nvidia":
+                            reply_text = await _call_openai_compat(
+                                "https://integrate.api.nvidia.com/v1",
+                                api_key,
+                                cand_model,
+                                system_prompt,
+                                messages,
+                            )
+                        used_model = cand_model
+                        source = "cloud"
+                        if cand_model != active["model"]:
+                            fallback_reason = (
+                                f"Primary model {active['model']} unavailable "
+                                f"({last_err}); used {cand_model}."
+                            )
+                        break
+                    except Exception as exc:
+                        last_err = str(exc)
+                        logger.warning(
+                            "Cloud chat failed on %s/%s (%s)", pid, cand_model, last_err
                         )
-                    elif pid == "nvidia":
-                        reply_text = await _call_openai_compat(
-                            "https://integrate.api.nvidia.com/v1", api_key, used_model, system_prompt, messages
-                        )
-                    source = "cloud"
-                except Exception as exc:
-                    err_str = str(exc)
+                if source != "cloud":
                     fallback_reason = (
                         "Cloud free/rate limit reached — fell back to local Ollama."
-                        if "rate_limit_429" in err_str
-                        else f"Cloud provider unavailable ({err_str}) — fell back to local Ollama."
+                        if "rate_limit_429" in last_err
+                        else f"Cloud provider unavailable ({last_err}) — fell back to local Ollama."
                     )
-                    logger.warning("Cloud chat failed (%s); falling back to Ollama", err_str)
             else:
                 fallback_reason = "No API key saved for cloud provider — using local Ollama."
 
@@ -336,6 +368,7 @@ async def routed_chat(request: Request):
                 "source": "cloud",
                 "provider": used_provider,
                 "model": used_model,
+                **({"fallback_reason": fallback_reason} if fallback_reason else {}),
             }
             yield f"data: {json.dumps(meta)}\n\n"
             yield f"data: {json.dumps({'type': 'delta', 'content': reply_text})}\n\n"

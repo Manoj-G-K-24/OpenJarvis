@@ -22,9 +22,9 @@
    - Key is masked (e.g. `••••xxxx`) after reload.
    - `~/.openjarvis/provider_keys.json` stores an encrypted blob (`dpapi:...` on Windows), not plaintext.
 4. Click **Test** on Gemini; confirm it reports success (or a clear error if invalid/rate-limited).
-5. Click **Use this** on Gemini; confirm the main interface header displays **`CLOUD`**.
+5. Click **Use this** on Gemini; confirm the main interface header displays **`CLOUD`** (defaults to `gemini-3.8-flash`, automatically falls back to `gemini-3.5-flash-lite` on HTTP 503/timeout, then local Ollama).
 6. Send a chat message and verify:
-   - Reply streams quickly from Gemini.
+   - Reply returns quickly from Gemini (if `gemini-3.8-flash` is experiencing high demand, fallback reason notes `gemini-3.5-flash-lite`).
    - Reply time is displayed.
 7. Temporarily enter an invalid key (or switch offline) and send a message; confirm it **automatically falls back to local Ollama**, displays **`LOCAL`**, and tells you why it fell back.
 8. Switch back to your valid Gemini key (or Ollama) and verify **Remove** deletes the key cleanly.

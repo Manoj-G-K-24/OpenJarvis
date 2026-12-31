@@ -51,9 +51,15 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         label="Gemini (Google AI Studio)",
         kind="llm",
         requires_key=True,
-        default_model="gemini-2.5-flash",
-        models=("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"),
-        free_tier_note="Default online brain. Free tier available (~10 RPM / 250 RPD on 2.5 Flash; check AI Studio for live quota).",
+        default_model="gemini-3.8-flash",
+        models=(
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.7-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-latest",
+        ),
+        free_tier_note="Default online brain (free tier): gemini-3.8-flash → gemini-3.5-flash-lite → local Ollama backup.",
     ),
     ProviderSpec(
         id="claude",

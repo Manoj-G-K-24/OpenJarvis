@@ -48,7 +48,7 @@ def test_save_mask_use_and_remove_key(tmp_path: Path) -> None:
     store = tmp_path / "provider_keys.json"
     fake_key = "not-a-real-key-9876"
 
-    status = set_provider_key("gemini", fake_key, model="gemini-2.5-flash", path=store)
+    status = set_provider_key("gemini", fake_key, model="gemini-3.8-flash", path=store)
     assert status["configured"] is True
     assert status["masked_key"] == "••••9876"
     assert fake_key not in json.dumps(status)
