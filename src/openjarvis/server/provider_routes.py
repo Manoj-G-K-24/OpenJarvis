@@ -349,7 +349,7 @@ async def routed_chat(request: Request):
                             )
                         break
                     except Exception as exc:
-                        last_err = str(exc)
+                        last_err = str(exc).strip() or type(exc).__name__
                         logger.warning(
                             "Cloud chat failed on %s/%s (%s)", pid, cand_model, last_err
                         )
