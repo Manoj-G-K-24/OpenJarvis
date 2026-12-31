@@ -85,9 +85,10 @@ export const VedicInterface: React.FC = () => {
   const [chatSource, setChatSource] = useState<'cloud' | 'local'>('local');
   const [activeProviderName, setActiveProviderName] = useState<string>('ollama');
   const [replyLanguage, setReplyLanguage] = useState<'en' | 'kn'>('en');
-  const [ttsMode, setTtsMode] = useState<'auto' | 'gemini' | 'piper'>('auto');
+  const [ttsMode, setTtsMode] = useState<'auto' | 'elevenlabs' | 'gemini' | 'piper'>('auto');
   const [sttMode, setSttMode] = useState<'auto' | 'gemini' | 'local'>('auto');
   const [geminiConfigured, setGeminiConfigured] = useState<boolean>(false);
+  const [elevenlabsConfigured, setElevenlabsConfigured] = useState<boolean>(false);
 
   const [serverOk, setServerOk] = useState<boolean | null>(null);
   const [ollamaOk, setOllamaOk] = useState<boolean | null>(null);
@@ -191,6 +192,7 @@ export const VedicInterface: React.FC = () => {
       if (vs.tts_mode) setTtsMode(vs.tts_mode);
       if (vs.stt_mode) setSttMode(vs.stt_mode);
       setGeminiConfigured(Boolean(vs.gemini_configured));
+      setElevenlabsConfigured(Boolean(vs.elevenlabs_configured));
     }
   }, []);
 
@@ -222,7 +224,9 @@ export const VedicInterface: React.FC = () => {
     ((text: string, voiceMeta?: { sttMs: number; eosAt: number }) => Promise<void>) | null
   >(null);
 
-  const preferCloudVoice = geminiConfigured && (ttsMode === 'gemini' || (ttsMode === 'auto' && replyLanguage === 'kn') || sttMode === 'gemini');
+  const preferCloudVoice =
+    elevenlabsConfigured ||
+    (geminiConfigured && (ttsMode === 'gemini' || ttsMode === 'elevenlabs' || (ttsMode === 'auto' && replyLanguage === 'kn') || sttMode === 'gemini'));
 
   const voice = useVedicVoice({
     silenceSeconds,

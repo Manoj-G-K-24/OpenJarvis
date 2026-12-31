@@ -32,23 +32,51 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [voiceSettings, setVoiceSettings] = useState<{
     reply_language: 'en' | 'kn';
-    tts_mode: 'auto' | 'gemini' | 'piper';
+    tts_mode: 'auto' | 'elevenlabs' | 'gemini' | 'piper';
     stt_mode: 'auto' | 'gemini' | 'local';
     gemini_voice: string;
     available_voices: string[];
+    elevenlabs_voice_id: string;
+    elevenlabs_voice_name: string;
   }>({
     reply_language: 'en',
     tts_mode: 'auto',
     stt_mode: 'auto',
     gemini_voice: 'Charon',
     available_voices: ['Charon', 'Orus', 'Puck', 'Fenrir', 'Enceladus'],
+    elevenlabs_voice_id: '',
+    elevenlabs_voice_name: '',
   });
+  const [elCredits, setElCredits] = useState<{
+    ok: boolean;
+    tier?: string;
+    used?: number;
+    limit?: number;
+    remaining?: number;
+    low_credits?: boolean;
+    warning?: string;
+    message?: string;
+  } | null>(null);
+  const [elVoices, setElVoices] = useState<
+    Array<{
+      voice_id: string;
+      name: string;
+      accent?: string;
+      age?: string;
+      description?: string;
+      preview_url?: string;
+    }>
+  >([]);
+  const [elVoicesMsg, setElVoicesMsg] = useState<string>('');
+  const [previewAudio, setPreviewAudio] = useState<HTMLAudioElement | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [res, vsRes] = await Promise.all([
+      const [res, vsRes, elCredRes, elVoicesRes] = await Promise.all([
         fetch('/v1/providers'),
         fetch('/v1/providers/voice-settings').catch(() => null),
+        fetch('/v1/providers/elevenlabs/credits').catch(() => null),
+        fetch('/v1/providers/elevenlabs/voices').catch(() => null),
       ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -64,11 +92,34 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
         const vs = await vsRes.json();
         setVoiceSettings((prev) => ({ ...prev, ...vs }));
       }
+      if (elCredRes && elCredRes.ok) {
+        setElCredits(await elCredRes.json());
+      }
+      if (elVoicesRes && elVoicesRes.ok) {
+        const vd = await elVoicesRes.json();
+        if (vd.ok) {
+          setElVoices(vd.voices || []);
+          setElVoicesMsg('');
+        } else {
+          setElVoices([]);
+          setElVoicesMsg(vd.message || '');
+        }
+      }
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load providers.');
     }
   }, [onActiveChange]);
+
+  const handlePreviewVoice = (previewUrl?: string) => {
+    if (!previewUrl) return;
+    if (previewAudio) {
+      previewAudio.pause();
+    }
+    const audio = new Audio(previewUrl);
+    setPreviewAudio(audio);
+    void audio.play().catch(() => {});
+  };
 
   const updateVoiceSettings = async (patch: Partial<typeof voiceSettings>) => {
     const next = { ...voiceSettings, ...patch };
@@ -254,13 +305,14 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                 <span style={{ color: '#d4c4af' }}>TTS:</span>
                 <select
                   value={voiceSettings.tts_mode}
-                  onChange={(e) => void updateVoiceSettings({ tts_mode: e.target.value as 'auto' | 'gemini' | 'piper' })}
+                  onChange={(e) => void updateVoiceSettings({ tts_mode: e.target.value as 'auto' | 'elevenlabs' | 'gemini' | 'piper' })}
                   className="rounded-lg px-2 py-1 text-xs outline-none"
                   style={{ backgroundColor: '#201e2a', border: '1px solid rgba(174,210,255,0.25)', color: '#e6e0f0' }}
                 >
-                  <option value="auto">Auto (Gemini for KN, Piper for EN)</option>
+                  <option value="auto">Auto (ElevenLabs v3 → Gemini → text for KN; Piper for EN)</option>
+                  <option value="elevenlabs">ElevenLabs v3 first</option>
                   <option value="gemini">Gemini Male Voice</option>
-                  <option value="piper">Local Piper Only</option>
+                  <option value="piper">Local Piper (English only)</option>
                 </select>
               </label>
               <label className="flex items-center gap-1.5">
@@ -276,6 +328,78 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                   <option value="local">Local Whisper Only</option>
                 </select>
               </label>
+            </div>
+
+            <div className="pt-2 space-y-2" style={{ borderTop: '1px solid rgba(174,210,255,0.14)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold" style={{ color: '#aed2ff' }}>
+                  ElevenLabs v3 Male Voice &amp; Free Credits
+                </span>
+                {elCredits?.ok ? (
+                  <span
+                    className="hud-font-mono text-[11px] px-2 py-0.5 rounded-full"
+                    style={{
+                      backgroundColor: elCredits.low_credits ? 'rgba(147,0,10,0.45)' : 'rgba(16,185,129,0.18)',
+                      color: elCredits.low_credits ? '#ffb4ab' : '#6ee7b7',
+                    }}
+                  >
+                    {(elCredits.remaining ?? 0).toLocaleString()} / {(elCredits.limit ?? 0).toLocaleString()} credits left
+                  </span>
+                ) : (
+                  <span className="text-[11px]" style={{ color: '#ffb4ab' }}>
+                    {elCredits?.message || 'Save sk_... key to view credits'}
+                  </span>
+                )}
+              </div>
+
+              {elCredits?.warning && (
+                <div className="text-[11px] px-2.5 py-1.5 rounded-lg" style={{ backgroundColor: 'rgba(147,0,10,0.35)', color: '#ffb4ab' }}>
+                  {elCredits.warning}
+                </div>
+              )}
+
+              {elVoices.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <select
+                    value={voiceSettings.elevenlabs_voice_id}
+                    onChange={(e) => {
+                      const picked = elVoices.find((v) => v.voice_id === e.target.value);
+                      void updateVoiceSettings({
+                        elevenlabs_voice_id: e.target.value,
+                        elevenlabs_voice_name: picked?.name || '',
+                      });
+                    }}
+                    className="flex-1 min-w-[200px] rounded-lg px-2 py-1 text-xs outline-none"
+                    style={{ backgroundColor: '#201e2a', border: '1px solid rgba(174,210,255,0.25)', color: '#e6e0f0' }}
+                  >
+                    <option value="">Select a male voice…</option>
+                    {elVoices.map((v) => (
+                      <option key={v.voice_id} value={v.voice_id}>
+                        {v.name}{v.accent ? ` (${v.accent})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!elVoices.find((v) => v.voice_id === voiceSettings.elevenlabs_voice_id)?.preview_url}
+                    onClick={() =>
+                      handlePreviewVoice(
+                        elVoices.find((v) => v.voice_id === voiceSettings.elevenlabs_voice_id)?.preview_url,
+                      )
+                    }
+                    className="px-3 py-1 rounded-full text-xs font-bold cursor-pointer disabled:opacity-45"
+                    style={{ backgroundColor: '#2b2834', color: '#aed2ff', border: '1px solid rgba(174,210,255,0.3)' }}
+                  >
+                    Preview (0 credits)
+                  </button>
+                </div>
+              ) : (
+                elVoicesMsg && (
+                  <p className="text-[11px]" style={{ color: '#ffb4ab' }}>
+                    {elVoicesMsg}
+                  </p>
+                )
+              )}
             </div>
           </div>
 

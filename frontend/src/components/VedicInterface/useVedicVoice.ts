@@ -414,27 +414,49 @@ export function useVedicVoice({
       const speakTurnId = turnIdRef.current;
       try {
         let blob: Blob | null = null;
-        if (preferCloudVoiceRef.current || replyLangRef.current === 'kn') {
+        const isKannada = replyLangRef.current === 'kn';
+        if (preferCloudVoiceRef.current || isKannada) {
           try {
             const cloudRes = await fetch('/v1/providers/tts', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text: next.text }),
+              body: JSON.stringify({
+                text: next.text,
+                language: isKannada ? 'kn' : 'en',
+              }),
               signal: ac.signal,
             });
             if (cloudRes.ok) {
               blob = await cloudRes.blob();
-            } else if (cloudRes.headers.get('x-rate-limit-warning')) {
-              onErrorRef.current(
-                'Gemini free-tier TTS limit reached (HTTP 429) — falling back to local Piper.',
-              );
+            } else {
+              const rateWarn = cloudRes.headers.get('x-rate-limit-warning');
+              const fallbackMode = cloudRes.headers.get('x-tts-fallback');
+              if (rateWarn) {
+                onErrorRef.current(
+                  isKannada
+                    ? 'Cloud TTS limit reached (HTTP 429) — showing Kannada text reply only.'
+                    : 'Cloud TTS limit reached (HTTP 429) — falling back to local Piper.',
+                );
+              } else if (fallbackMode === 'text_only') {
+                onErrorRef.current(
+                  'Kannada voice unavailable (ElevenLabs and Gemini TTS failed) — showing text reply only.',
+                );
+              }
             }
           } catch (cloudErr) {
             if (cloudErr instanceof DOMException && cloudErr.name === 'AbortError') throw cloudErr;
-            /* fall back to local Piper below */
+            if (isKannada) {
+              onErrorRef.current(
+                'Kannada voice unavailable — showing text reply only.',
+              );
+            }
           }
         }
+        // Piper is strictly for English only — never use Piper for Kannada.
         if (!blob || blob.size === 0) {
+          if (isKannada) {
+            break;
+          }
           blob = await synthesizeSpeech(next.text, { signal: ac.signal });
         }
         if (next.turnId !== turnIdRef.current) break;

@@ -50,11 +50,14 @@ class VoiceSettingsBody(BaseModel):
     tts_mode: Optional[str] = None
     stt_mode: Optional[str] = None
     gemini_voice: Optional[str] = None
+    elevenlabs_voice_id: Optional[str] = None
+    elevenlabs_voice_name: Optional[str] = None
 
 
 class GeminiTtsBody(BaseModel):
     text: str
     voice: Optional[str] = None
+    language: Optional[str] = None
 
 
 KANNADA_SYSTEM_INSTRUCTION = (
@@ -172,6 +175,12 @@ async def _probe_provider(provider_id: str, api_key: str, model: str) -> dict[st
                 "latency_ms": ms,
                 "rate_limited": True,
                 "message": "Free/rate limit reached (HTTP 429). Will fall back to local Ollama.",
+            }
+        if provider_id == "elevenlabs" and r.status_code == 400 and "API key ID" in r.text:
+            return {
+                "ok": False,
+                "latency_ms": ms,
+                "message": "You pasted the ElevenLabs API key ID instead of the API key. Paste the key starting with 'sk_'.",
             }
         return {
             "ok": False,
@@ -508,6 +517,7 @@ async def read_voice_settings():
     return {
         **get_voice_settings(),
         "gemini_configured": bool(get_provider_key("gemini")),
+        "elevenlabs_configured": bool(get_provider_key("elevenlabs")),
     }
 
 
@@ -520,13 +530,128 @@ async def update_voice_settings(body: VoiceSettingsBody):
             tts_mode=body.tts_mode,
             stt_mode=body.stt_mode,
             gemini_voice=body.gemini_voice,
+            elevenlabs_voice_id=body.elevenlabs_voice_id,
+            elevenlabs_voice_name=body.elevenlabs_voice_name,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         **updated,
         "gemini_configured": bool(get_provider_key("gemini")),
+        "elevenlabs_configured": bool(get_provider_key("elevenlabs")),
     }
+
+
+# ---------------------------------------------------------------------------
+# ElevenLabs v3 Kannada TTS, male voices, and remaining credits (never logs key)
+# ---------------------------------------------------------------------------
+
+ELEVENLABS_LOW_CREDITS_THRESHOLD = 1500
+
+
+@provider_router.get("/elevenlabs/credits")
+async def elevenlabs_credits():
+    """Return remaining ElevenLabs character credits for the free plan."""
+    api_key = get_provider_key("elevenlabs")
+    if not api_key:
+        return {"ok": False, "configured": False, "message": "No ElevenLabs key saved."}
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            r = await client.get(
+                "https://api.elevenlabs.io/v1/user/subscription",
+                headers={"xi-api-key": api_key},
+            )
+    except Exception as exc:
+        return {"ok": False, "configured": True, "message": f"Connection failed: {type(exc).__name__}"}
+    if r.status_code != 200:
+        msg = (
+            "Invalid ElevenLabs API key: paste the key starting with 'sk_', not the key ID."
+            if r.status_code == 400 and "API key ID" in r.text
+            else f"ElevenLabs returned HTTP {r.status_code}."
+        )
+        return {"ok": False, "configured": True, "message": msg}
+    s = r.json()
+    used = int(s.get("character_count") or 0)
+    limit = int(s.get("character_limit") or 0)
+    remaining = max(0, limit - used)
+    low = remaining < ELEVENLABS_LOW_CREDITS_THRESHOLD or (limit > 0 and (remaining / limit) < 0.15)
+    return {
+        "ok": True,
+        "configured": True,
+        "tier": s.get("tier") or "free",
+        "used": used,
+        "limit": limit,
+        "remaining": remaining,
+        "low_credits": low,
+        "warning": (
+            f"ElevenLabs credits are low ({remaining:,} / {limit:,} remaining)."
+            if low
+            else ""
+        ),
+    }
+
+
+@provider_router.get("/elevenlabs/voices")
+async def elevenlabs_male_voices():
+    """List male voices available on the user's ElevenLabs account with preview URLs."""
+    api_key = get_provider_key("elevenlabs")
+    if not api_key:
+        return {"ok": False, "voices": [], "message": "No ElevenLabs key saved."}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(
+                "https://api.elevenlabs.io/v1/voices",
+                headers={"xi-api-key": api_key},
+            )
+    except Exception as exc:
+        return {"ok": False, "voices": [], "message": f"Connection failed: {type(exc).__name__}"}
+    if r.status_code != 200:
+        msg = (
+            "Invalid ElevenLabs API key: paste the key starting with 'sk_', not the key ID."
+            if r.status_code == 400 and "API key ID" in r.text
+            else f"ElevenLabs returned HTTP {r.status_code}."
+        )
+        return {"ok": False, "voices": [], "message": msg}
+    male_voices = []
+    for v in r.json().get("voices") or []:
+        labels = v.get("labels") or {}
+        if str(labels.get("gender") or "").lower() == "male":
+            male_voices.append(
+                {
+                    "voice_id": v.get("voice_id") or "",
+                    "name": v.get("name") or "",
+                    "category": v.get("category") or "",
+                    "accent": labels.get("accent") or "",
+                    "age": labels.get("age") or "",
+                    "description": labels.get("description") or "",
+                    "preview_url": v.get("preview_url") or "",
+                }
+            )
+    return {"ok": True, "voices": male_voices}
+
+
+async def _call_elevenlabs_tts(api_key: str, voice_id: str, text: str, model_id: str = "eleven_v3") -> bytes:
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+    payload = {
+        "text": text,
+        "model_id": model_id,
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        r = await client.post(
+            url,
+            params={"output_format": "mp3_44100_128"},
+            headers={"xi-api-key": api_key, "Accept": "audio/mpeg"},
+            json=payload,
+        )
+    if r.status_code == 429:
+        raise RuntimeError("rate_limit_429")
+    if r.status_code == 401 or r.status_code == 400:
+        raise RuntimeError(f"elevenlabs_http_{r.status_code}")
+    if r.status_code != 200:
+        raise RuntimeError(f"elevenlabs_http_{r.status_code}")
+    if not r.content:
+        raise RuntimeError("elevenlabs_empty_audio")
+    return r.content
 
 
 async def _call_gemini_tts(api_key: str, model: str, text: str, voice: str) -> bytes:
@@ -568,44 +693,77 @@ async def _call_gemini_tts(api_key: str, model: str, text: str, voice: str) -> b
 
 
 @provider_router.post("/tts")
-async def gemini_tts(body: GeminiTtsBody):
-    """Synthesize text using Gemini male voice (audio/wav), falling back via HTTP 503."""
+async def cloud_tts(body: GeminiTtsBody):
+    """Synthesize speech in order: ElevenLabs (eleven_v3) -> Gemini TTS.
+
+    For Kannada, Piper is never used as a fallback; if both cloud providers
+    fail, returns HTTP 503 with ``X-TTS-Fallback: text_only``.
+    """
     text = (body.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'text'")
     vs = get_voice_settings()
-    if vs["tts_mode"] == "piper":
+    lang = body.language or vs["reply_language"]
+    if vs["tts_mode"] == "piper" and lang != "kn":
         raise HTTPException(status_code=503, detail="Cloud TTS disabled (piper mode).")
-    api_key = get_provider_key("gemini")
-    if not api_key:
-        raise HTTPException(status_code=503, detail="No Gemini key configured.")
 
-    voice = body.voice or vs["gemini_voice"]
-    last_err = ""
+    errors: list[str] = []
     rate_limited = False
-    for model in GEMINI_TTS_MODELS:
+
+    # 1. Try ElevenLabs (eleven_v3) first when configured and voice selected
+    el_key = get_provider_key("elevenlabs")
+    el_voice = vs.get("elevenlabs_voice_id", "")
+    if vs["tts_mode"] in ("auto", "elevenlabs") and el_key and el_voice:
         try:
-            wav_bytes = await _call_gemini_tts(api_key, model, text, voice)
+            mp3_bytes = await _call_elevenlabs_tts(el_key, el_voice, text, model_id="eleven_v3")
             return Response(
-                content=wav_bytes,
-                media_type="audio/wav",
-                headers={"X-TTS-Source": f"gemini:{model}", "X-Voice-Id": voice},
+                content=mp3_bytes,
+                media_type="audio/mpeg",
+                headers={
+                    "X-TTS-Source": "elevenlabs:eleven_v3",
+                    "X-Voice-Id": el_voice,
+                },
             )
         except Exception as exc:
-            last_err = str(exc).strip() or type(exc).__name__
-            if "rate_limit_429" in last_err:
+            err = str(exc).strip() or type(exc).__name__
+            if "rate_limit_429" in err:
                 rate_limited = True
-            logger.warning("Gemini TTS failed on %s (%s)", model, last_err)
+            errors.append(f"ElevenLabs: {err}")
+            logger.warning("ElevenLabs TTS failed (%s)", err)
+
+    # 2. Fall back to Gemini TTS
+    gemini_key = get_provider_key("gemini")
+    if vs["tts_mode"] in ("auto", "elevenlabs", "gemini") and gemini_key:
+        voice = body.voice or vs["gemini_voice"]
+        last_err = ""
+        for model in GEMINI_TTS_MODELS:
+            try:
+                wav_bytes = await _call_gemini_tts(gemini_key, model, text, voice)
+                return Response(
+                    content=wav_bytes,
+                    media_type="audio/wav",
+                    headers={
+                        "X-TTS-Source": f"gemini:{model}",
+                        "X-Voice-Id": voice,
+                    },
+                )
+            except Exception as exc:
+                last_err = str(exc).strip() or type(exc).__name__
+                if "rate_limit_429" in last_err:
+                    rate_limited = True
+                logger.warning("Gemini TTS failed on %s (%s)", model, last_err)
+        errors.append(f"Gemini: {last_err}")
+
+    reason = "; ".join(errors) if errors else "No cloud TTS key configured."
     detail = (
-        "Gemini free-tier TTS limit reached (HTTP 429) — falling back to local Piper."
-        if rate_limited
-        else f"Gemini TTS unavailable ({last_err})."
+        f"Voice unavailable ({reason}). Showing text reply only."
+        if lang == "kn"
+        else f"Cloud TTS unavailable ({reason}) — falling back to local Piper."
     )
-    raise HTTPException(
-        status_code=503,
-        detail=detail,
-        headers={"X-Rate-Limit-Warning": "gemini_tts_429"} if rate_limited else None,
-    )
+    headers = {"X-TTS-Fallback": "text_only" if lang == "kn" else "piper"}
+    if rate_limited:
+        headers["X-Rate-Limit-Warning"] = "cloud_tts_429"
+    raise HTTPException(status_code=503, detail=detail, headers=headers)
 
 
 async def _call_gemini_stt(api_key: str, model: str, audio_bytes: bytes, mime_type: str) -> str:

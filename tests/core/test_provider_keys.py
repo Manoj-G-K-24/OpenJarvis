@@ -183,3 +183,60 @@ async def test_gemini_tts_and_kannada_prompt() -> None:
     assert r.content == b"RIFFfakewav"
     assert r.headers["x-tts-source"].startswith("gemini:")
     assert r.headers["x-voice-id"] == "Charon"
+
+
+@pytest.mark.asyncio
+async def test_elevenlabs_v3_priority_and_kannada_text_only_fallback() -> None:
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from openjarvis.server.provider_routes import provider_router
+
+    app = FastAPI()
+    app.include_router(provider_router)
+
+    fake_vs = {
+        "reply_language": "kn",
+        "tts_mode": "auto",
+        "stt_mode": "auto",
+        "gemini_voice": "Charon",
+        "available_voices": ["Charon"],
+        "elevenlabs_voice_id": "voice123",
+        "elevenlabs_voice_name": "Adam",
+    }
+
+    def _fake_key(pid: str) -> str:
+        return "fake-el-key" if pid == "elevenlabs" else "fake-gemini-key"
+
+    # 1. ElevenLabs v3 succeeds first
+    with (
+        patch("openjarvis.server.provider_routes.get_voice_settings", return_value=fake_vs),
+        patch("openjarvis.server.provider_routes.get_provider_key", side_effect=_fake_key),
+        patch("openjarvis.server.provider_routes._call_elevenlabs_tts", new=AsyncMock(return_value=b"ID3mp3")),
+        patch("openjarvis.server.provider_routes._call_gemini_tts", new=AsyncMock()) as g_mock,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post("/v1/providers/tts", json={"text": "ನಮಸ್ಕಾರ", "language": "kn"})
+    assert r.status_code == 200
+    assert r.headers["x-tts-source"] == "elevenlabs:eleven_v3"
+    assert r.content == b"ID3mp3"
+    g_mock.assert_not_awaited()
+
+    # 2. Both fail on Kannada -> HTTP 503 with X-TTS-Fallback: text_only (NEVER Piper)
+    with (
+        patch("openjarvis.server.provider_routes.get_voice_settings", return_value=fake_vs),
+        patch("openjarvis.server.provider_routes.get_provider_key", side_effect=_fake_key),
+        patch(
+            "openjarvis.server.provider_routes._call_elevenlabs_tts",
+            new=AsyncMock(side_effect=RuntimeError("rate_limit_429")),
+        ),
+        patch(
+            "openjarvis.server.provider_routes._call_gemini_tts",
+            new=AsyncMock(side_effect=RuntimeError("rate_limit_429")),
+        ),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r2 = await client.post("/v1/providers/tts", json={"text": "ನಮಸ್ಕಾರ", "language": "kn"})
+    assert r2.status_code == 503
+    assert r2.headers["x-tts-fallback"] == "text_only"
+    assert "text reply only" in r2.json()["detail"].lower()

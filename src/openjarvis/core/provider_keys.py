@@ -362,7 +362,7 @@ def list_provider_status(path: Optional[Path] = None) -> dict[str, dict[str, Any
 # ---------------------------------------------------------------------------
 
 ALLOWED_LANGUAGES = ("en", "kn")
-ALLOWED_TTS_MODES = ("auto", "gemini", "piper")
+ALLOWED_TTS_MODES = ("auto", "elevenlabs", "gemini", "piper")
 ALLOWED_STT_MODES = ("auto", "gemini", "local")
 GEMINI_MALE_VOICES = ("Charon", "Orus", "Puck", "Fenrir", "Enceladus")
 
@@ -383,6 +383,8 @@ def get_voice_settings(path: Optional[Path] = None) -> dict[str, Any]:
         "stt_mode": stt_mode if stt_mode in ALLOWED_STT_MODES else "auto",
         "gemini_voice": gemini_voice if gemini_voice in GEMINI_MALE_VOICES else "Charon",
         "available_voices": list(GEMINI_MALE_VOICES),
+        "elevenlabs_voice_id": str(vs.get("elevenlabs_voice_id") or ""),
+        "elevenlabs_voice_name": str(vs.get("elevenlabs_voice_name") or ""),
     }
 
 
@@ -392,6 +394,8 @@ def set_voice_settings(
     tts_mode: Optional[str] = None,
     stt_mode: Optional[str] = None,
     gemini_voice: Optional[str] = None,
+    elevenlabs_voice_id: Optional[str] = None,
+    elevenlabs_voice_name: Optional[str] = None,
     path: Optional[Path] = None,
 ) -> dict[str, Any]:
     """Persist language and cloud/local speech preferences outside Git."""
@@ -413,5 +417,9 @@ def set_voice_settings(
         if gemini_voice not in GEMINI_MALE_VOICES:
             raise ValueError(f"Unsupported gemini_voice: {gemini_voice}")
         vs["gemini_voice"] = gemini_voice
+    if elevenlabs_voice_id is not None:
+        vs["elevenlabs_voice_id"] = elevenlabs_voice_id.strip()
+    if elevenlabs_voice_name is not None:
+        vs["elevenlabs_voice_name"] = elevenlabs_voice_name.strip()
     _write_raw(data, path)
     return get_voice_settings(path=path)
