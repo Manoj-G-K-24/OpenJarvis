@@ -41,6 +41,7 @@ import {
   type VoiceIdStatus,
   type VoiceIdVerifyResult,
 } from './useVedicVoice';
+import { ProviderSettingsModal } from './ProviderSettingsModal';
 import './vedic.css';
 
 interface ChatMessage {
@@ -80,6 +81,9 @@ export const VedicInterface: React.FC = () => {
   const [lastVoiceMatch, setLastVoiceMatch] = useState<VoiceIdVerifyResult | null>(null);
   const [voiceIdNotice, setVoiceIdNotice] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<'forget' | 'relearn' | null>(null);
+  const [providerModalOpen, setProviderModalOpen] = useState<boolean>(false);
+  const [chatSource, setChatSource] = useState<'cloud' | 'local'>('local');
+  const [activeProviderName, setActiveProviderName] = useState<string>('ollama');
 
   const [serverOk, setServerOk] = useState<boolean | null>(null);
   const [ollamaOk, setOllamaOk] = useState<boolean | null>(null);
@@ -155,11 +159,14 @@ export const VedicInterface: React.FC = () => {
       return;
     }
 
-    const [healthy, stt, tts, vid] = await Promise.all([
+    const [healthy, stt, tts, vid, prov] = await Promise.all([
       checkHealth().catch(() => false),
       fetchSpeechHealth().catch(() => ({ available: false })),
       fetchTtsHealth().catch(() => ({ available: false })),
       fetch('/v1/speech/voice-id/health')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('/v1/providers')
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
     ]);
@@ -167,6 +174,11 @@ export const VedicInterface: React.FC = () => {
     setSttAvailable(stt.available);
     setTtsAvailable(tts.available);
     if (vid) setVoiceIdStatus(vid as VoiceIdStatus);
+    if (prov?.active) {
+      setChatSource(prov.active.is_cloud ? 'cloud' : 'local');
+      setActiveProviderName(prov.active.provider || 'ollama');
+      if (prov.active.model) setModelName(prov.active.model);
+    }
   }, []);
 
   useEffect(() => {
@@ -321,14 +333,13 @@ export const VedicInterface: React.FC = () => {
       };
 
       try {
-        const res = await fetch('/v1/chat/completions', {
+        const res = await fetch('/v1/providers/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: ac.signal,
           body: JSON.stringify({
             model: modelName || undefined,
             messages: historyPayload,
-            stream: true,
           }),
         });
 
@@ -361,13 +372,32 @@ export const VedicInterface: React.FC = () => {
             const data = trimmed.slice(5).trim();
             if (data === '[DONE]') continue;
 
-            let parsed: { choices?: Array<{ delta?: { content?: string } }> };
+            let parsed: {
+              type?: string;
+              content?: string;
+              source?: 'cloud' | 'local';
+              provider?: string;
+              model?: string;
+              fallback_reason?: string;
+              message?: string;
+              choices?: Array<{ delta?: { content?: string } }>;
+            };
             try {
               parsed = JSON.parse(data);
             } catch {
               continue;
             }
-            const delta = parsed.choices?.[0]?.delta?.content;
+            if (parsed.type === 'meta') {
+              if (parsed.source) setChatSource(parsed.source);
+              if (parsed.provider) setActiveProviderName(parsed.provider);
+              if (parsed.fallback_reason) setErrorMsg(parsed.fallback_reason);
+              continue;
+            }
+            if (parsed.type === 'error' && parsed.message) {
+              setErrorMsg(parsed.message);
+              continue;
+            }
+            const delta = parsed.type === 'delta' ? parsed.content : parsed.choices?.[0]?.delta?.content;
             if (!delta) continue;
 
             if (!firstTokenRecorded) {
@@ -575,10 +605,11 @@ export const VedicInterface: React.FC = () => {
             </span>
             <span
               className="hud-font-mono text-xs truncate"
-              style={{ color: 'var(--h-tertiary)' }}
+              style={{ color: chatSource === 'cloud' ? 'var(--h-primary)' : 'var(--h-tertiary)' }}
               data-testid="model-name"
             >
-              LOCAL{modelName ? ` • ${modelName}` : ''}
+              {chatSource === 'cloud' ? `CLOUD (${activeProviderName.toUpperCase()})` : 'LOCAL'}
+              {modelName ? ` • ${modelName}` : ''}
             </span>
           </div>
         </div>
@@ -693,9 +724,9 @@ export const VedicInterface: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigate('/settings')}
+            onClick={() => setProviderModalOpen(true)}
             aria-label="Open settings"
-            title="Settings"
+            title="Provider & API Key Settings"
             className="inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer transition-colors"
             style={{
               backgroundColor: 'var(--h-surface-high)',
@@ -1122,6 +1153,18 @@ export const VedicInterface: React.FC = () => {
             </div>
           )}
         </aside>
+      )}
+
+      {/* Provider & API Key Settings Modal */}
+      {providerModalOpen && (
+        <ProviderSettingsModal
+          onClose={() => setProviderModalOpen(false)}
+          onActiveChange={(active) => {
+            setChatSource(active.is_cloud ? 'cloud' : 'local');
+            setActiveProviderName(active.provider);
+            if (active.model) setModelName(active.model);
+          }}
+        />
       )}
 
       {/* Slim Bottom Status Bar matching code.html (real status only) */}

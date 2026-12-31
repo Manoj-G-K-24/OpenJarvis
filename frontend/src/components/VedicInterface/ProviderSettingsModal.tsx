@@ -1,0 +1,338 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { X, KeyRound, CheckCircle2, AlertCircle, Trash2, Cloud, Cpu } from 'lucide-react';
+
+export interface ProviderInfo {
+  id: string;
+  label: string;
+  kind: 'llm' | 'voice';
+  requires_key: boolean;
+  configured: boolean;
+  masked_key: string;
+  encrypted: boolean;
+  selected_model: string;
+  models: string[];
+  is_active: boolean;
+  free_tier_note: string;
+}
+
+interface ProviderSettingsModalProps {
+  onClose: () => void;
+  onActiveChange?: (active: { provider: string; is_cloud: boolean; model: string }) => void;
+}
+
+export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
+  onClose,
+  onActiveChange,
+}) => {
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
+  const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
+  const [statusMap, setStatusMap] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch('/v1/providers');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const list = (data.providers || []) as ProviderInfo[];
+      setProviders(list);
+      const nextModels: Record<string, string> = {};
+      for (const p of list) nextModels[p.id] = p.selected_model;
+      setModelDrafts(nextModels);
+      if (data.active && onActiveChange) {
+        onActiveChange(data.active);
+      }
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load providers.');
+    }
+  }, [onActiveChange]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleSave = async (p: ProviderInfo) => {
+    setBusyId(p.id);
+    try {
+      const res = await fetch(`/v1/providers/${p.id}/key`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_key: keyDrafts[p.id] || '',
+          model: modelDrafts[p.id] || p.selected_model,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMap((s) => ({ ...s, [p.id]: { ok: false, msg: data.detail || 'Save failed' } }));
+        return;
+      }
+      setKeyDrafts((d) => ({ ...d, [p.id]: '' }));
+      setStatusMap((s) => ({ ...s, [p.id]: { ok: true, msg: 'Saved (encrypted locally).' } }));
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTest = async (p: ProviderInfo) => {
+    setBusyId(p.id);
+    try {
+      const res = await fetch(`/v1/providers/${p.id}/test`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMap((s) => ({ ...s, [p.id]: { ok: false, msg: data.detail || 'Test failed' } }));
+        return;
+      }
+      setStatusMap((s) => ({
+        ...s,
+        [p.id]: { ok: Boolean(data.ok), msg: data.message || (data.ok ? 'Connected' : 'Failed') },
+      }));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUse = async (p: ProviderInfo) => {
+    setBusyId(p.id);
+    try {
+      const res = await fetch(`/v1/providers/${p.id}/use`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelDrafts[p.id] || p.selected_model }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMap((s) => ({ ...s, [p.id]: { ok: false, msg: data.detail || 'Could not activate' } }));
+        return;
+      }
+      setStatusMap((s) => ({ ...s, [p.id]: { ok: true, msg: `Active: ${p.label}` } }));
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRemove = async (p: ProviderInfo) => {
+    setBusyId(p.id);
+    try {
+      const res = await fetch(`/v1/providers/${p.id}/key`, { method: 'DELETE' });
+      if (!res.ok) {
+        setStatusMap((s) => ({ ...s, [p.id]: { ok: false, msg: 'Remove failed' } }));
+        return;
+      }
+      setStatusMap((s) => ({ ...s, [p.id]: { ok: true, msg: 'Key removed.' } }));
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'rgba(10, 8, 18, 0.78)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Provider & API Key Settings"
+    >
+      <div
+        className="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-2xl overflow-hidden"
+        style={{
+          backgroundColor: '#14121d',
+          border: '1px solid rgba(174, 210, 255, 0.35)',
+          color: '#e6e0f0',
+        }}
+      >
+        <div
+          className="flex items-center justify-between px-5 py-3.5 shrink-0"
+          style={{ borderBottom: '1px solid rgba(174, 210, 255, 0.2)' }}
+        >
+          <div className="flex items-center gap-2.5">
+            <KeyRound className="w-4 h-4" style={{ color: '#ffc664' }} />
+            <h2 className="hud-font-display text-xl font-semibold" style={{ color: '#ffc664' }}>
+              Brain &amp; Voice Providers
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close provider settings"
+            className="p-1.5 rounded-full cursor-pointer"
+            style={{ color: '#d4c4af' }}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="hud-scroll flex-1 overflow-y-auto p-5 space-y-3">
+          <p className="text-xs leading-relaxed" style={{ color: '#d4c4af' }}>
+            Keys are encrypted locally (Windows DPAPI) in{' '}
+            <code className="hud-font-mono">~/.openjarvis/provider_keys.json</code> and never committed or
+            returned to the browser. Gemini free tier is the recommended default; local Ollama is the automatic
+            fallback on errors or rate limits.
+          </p>
+
+          {loadError && (
+            <div className="text-xs px-3 py-2 rounded-lg" style={{ backgroundColor: 'rgba(147,0,10,0.4)', color: '#ffb4ab' }}>
+              {loadError}
+            </div>
+          )}
+
+          {providers.map((p) => {
+            const st = statusMap[p.id];
+            const isBusy = busyId === p.id;
+            return (
+              <div
+                key={p.id}
+                className="rounded-xl p-3.5 space-y-2.5"
+                style={{
+                  backgroundColor: '#1c1a25',
+                  border: p.is_active
+                    ? '1px solid rgba(255, 198, 100, 0.65)'
+                    : '1px solid rgba(174, 210, 255, 0.18)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {p.id === 'ollama' ? (
+                      <Cpu className="w-4 h-4" style={{ color: '#aed2ff' }} />
+                    ) : (
+                      <Cloud className="w-4 h-4" style={{ color: '#ffc664' }} />
+                    )}
+                    <span className="text-sm font-bold">{p.label}</span>
+                    <span
+                      className="hud-font-mono text-[10px] px-2 py-0.5 rounded-full uppercase"
+                      style={{
+                        backgroundColor: 'rgba(174,210,255,0.12)',
+                        color: '#aed2ff',
+                      }}
+                    >
+                      {p.kind}
+                    </span>
+                    {p.is_active && (
+                      <span
+                        className="hud-font-mono text-[10px] px-2 py-0.5 rounded-full uppercase"
+                        style={{
+                          backgroundColor: 'rgba(255,198,100,0.2)',
+                          color: '#ffc664',
+                        }}
+                      >
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <span className="hud-font-mono text-[11px]" style={{ color: '#d4c4af' }}>
+                    {!p.requires_key
+                      ? 'Local (no key needed)'
+                      : p.configured
+                        ? `Saved: ${p.masked_key}${p.encrypted ? ' (DPAPI)' : ''}`
+                        : 'No key'}
+                  </span>
+                </div>
+
+                {p.free_tier_note && (
+                  <p className="text-[11px]" style={{ color: '#9d8f7c' }}>
+                    {p.free_tier_note}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {p.requires_key && (
+                    <input
+                      type="password"
+                      value={keyDrafts[p.id] || ''}
+                      onChange={(e) => setKeyDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
+                      placeholder={p.configured ? 'Enter new key to replace…' : 'Paste API key…'}
+                      aria-label={`${p.label} API key`}
+                      className="flex-1 min-w-[180px] rounded-lg px-3 py-1.5 text-xs outline-none"
+                      style={{
+                        backgroundColor: '#201e2a',
+                        border: '1px solid rgba(174,210,255,0.25)',
+                        color: '#e6e0f0',
+                      }}
+                    />
+                  )}
+
+                  <select
+                    value={modelDrafts[p.id] || p.selected_model}
+                    onChange={(e) => setModelDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
+                    aria-label={`${p.label} model`}
+                    className="rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                    style={{
+                      backgroundColor: '#201e2a',
+                      border: '1px solid rgba(174,210,255,0.25)',
+                      color: '#e6e0f0',
+                    }}
+                  >
+                    {p.models.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleSave(p)}
+                    className="px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer disabled:opacity-45"
+                    style={{ backgroundColor: '#2b2834', color: '#e6e0f0', border: '1px solid rgba(174,210,255,0.3)' }}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy || (p.requires_key && !p.configured)}
+                    onClick={() => void handleTest(p)}
+                    className="px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer disabled:opacity-45"
+                    style={{ backgroundColor: '#2b2834', color: '#aed2ff', border: '1px solid rgba(174,210,255,0.3)' }}
+                  >
+                    Test
+                  </button>
+                  {p.kind === 'llm' && (
+                    <button
+                      type="button"
+                      disabled={isBusy || p.is_active || (p.requires_key && !p.configured)}
+                      onClick={() => void handleUse(p)}
+                      className="px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer disabled:opacity-45"
+                      style={{ backgroundColor: '#ffc664', color: '#281900' }}
+                    >
+                      Use this
+                    </button>
+                  )}
+                  {p.requires_key && p.configured && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleRemove(p)}
+                      aria-label={`Remove ${p.label} key`}
+                      title="Remove key"
+                      className="p-1.5 rounded-full cursor-pointer disabled:opacity-45"
+                      style={{ color: '#ffb4ab', border: '1px solid rgba(255,180,171,0.35)' }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {st && (
+                  <div
+                    className="flex items-center gap-1.5 text-[11px]"
+                    style={{ color: st.ok ? '#6ee7b7' : '#ffb4ab' }}
+                  >
+                    {st.ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+                    <span>{st.msg}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
