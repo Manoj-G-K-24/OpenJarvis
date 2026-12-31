@@ -1109,7 +1109,8 @@ async def _resolve_tts_backend(request: Request):
                 config = load_config()
 
             preferred, _, _ = voice_preferences(config)
-            return get_tts_backend(preferred)
+            allow_cloud = bool(getattr(config.speech, "allow_cloud_fallback", False))
+            return get_tts_backend(preferred, allow_cloud_fallback=allow_cloud)
 
         task = asyncio.create_task(asyncio.to_thread(discover))
         app.state.tts_resolution_task = task

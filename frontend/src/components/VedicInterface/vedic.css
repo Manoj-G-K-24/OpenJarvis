@@ -1,0 +1,212 @@
+/* Visual target: stitch_dual_ai_assistant_interface/jarvis_core_holographic_hud
+ * (code.html + screen.png + sutra_ai_design_system.md).
+ * All fonts are bundled locally via @fontsource — zero external CDNs.
+ */
+
+.hud-root {
+  --h-bg: #0f0d18;
+  --h-surface-lowest: #0f0d18;
+  --h-surface-low: #1c1a25;
+  --h-surface: #201e2a;
+  --h-surface-high: #2b2834;
+  --h-on-surface: #e6e0f0;
+  --h-on-surface-variant: #d4c4af;
+  --h-outline: #9d8f7c;
+  --h-primary: #ffc664;
+  --h-on-primary: #432c00;
+  --h-accent-gold: #fabc4c;
+  --h-secondary: #c8bfff;
+  --h-tertiary: #aed2ff;
+  --h-on-tertiary: #003257;
+  --h-success: #6ee7b7;
+  --h-error: #ffb4ab;
+  --h-error-container: rgba(147, 0, 10, 0.45);
+
+  --h-font-display: 'Cormorant Garamond', Georgia, serif;
+  --h-font-body: 'Lato', system-ui, -apple-system, sans-serif;
+  --h-font-mono: 'Source Code Pro', ui-monospace, monospace;
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--h-surface-lowest);
+  color: var(--h-on-surface);
+  font-family: var(--h-font-body);
+}
+
+.hud-font-display {
+  font-family: var(--h-font-display);
+}
+
+.hud-font-mono {
+  font-family: var(--h-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes hudSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes hudSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes hudFloat3D {
+  0%, 100% { transform: rotateX(4deg) rotateY(-5deg) translateY(0px); }
+  50% { transform: rotateX(-4deg) rotateY(5deg) translateY(-6px); }
+}
+
+@keyframes hudCorePulse {
+  0%, 100% { transform: scale(0.96); opacity: 0.78; }
+  50% { transform: scale(1.06); opacity: 0.25; }
+}
+
+@keyframes hudListenPulse {
+  0% { transform: scale(0.96); opacity: 0.9; }
+  100% { transform: scale(1.18); opacity: 0; }
+}
+
+@keyframes hudSpeakRipple {
+  0% { transform: scale(0.95); opacity: 0.95; }
+  100% { transform: scale(1.24); opacity: 0; }
+}
+
+/* 3D Holographic Portal Stage */
+.holo-stage-3d {
+  perspective: 1100px;
+}
+
+.holo-card-3d {
+  transform-style: preserve-3d;
+  transition: transform 220ms cubic-bezier(0.2, 0, 0, 1);
+  animation: hudFloat3D 7s ease-in-out infinite;
+}
+
+.holo-layer-outer { transform: translateZ(48px); }
+.holo-layer-front { transform: translateZ(32px); }
+.holo-layer-mid { transform: translateZ(16px); }
+.holo-layer-back { transform: translateZ(-28px) scale(1.08); }
+
+/* Ring rotations — transform-only for low CPU */
+.hud-ring-cw {
+  animation: hudSpinSlow 28s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.hud-ring-ccw {
+  animation: hudSpinReverse 20s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.mantra-spiral-cw {
+  animation: hudSpinSlow 32s linear infinite;
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.mantra-spiral-ccw {
+  animation: hudSpinReverse 26s linear infinite;
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.mantra-orbit-cw {
+  animation: hudSpinSlow 18s linear infinite;
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.holo-pulse-ring {
+  animation: hudCorePulse 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* State-driven ring animations (no separate chakra overlay) */
+.hud-state-listening .hud-ring-cw { animation-duration: 14s; }
+.hud-state-listening .hud-ring-ccw { animation-duration: 11s; }
+.hud-state-listening .mantra-spiral-cw { animation-duration: 18s; }
+.hud-state-listening .mantra-spiral-ccw { animation-duration: 15s; }
+.hud-state-listening .holo-pulse-ring {
+  animation: hudListenPulse 1.5s ease-out infinite;
+  stroke: #aed2ff;
+}
+
+.hud-state-thinking .hud-ring-cw { animation-duration: 5s; }
+.hud-state-thinking .hud-ring-ccw { animation-duration: 4s; }
+.hud-state-thinking .mantra-spiral-cw { animation-duration: 7s; }
+.hud-state-thinking .mantra-spiral-ccw { animation-duration: 6s; }
+.hud-state-thinking .mantra-orbit-cw { animation-duration: 4.5s; }
+
+.hud-state-speaking .hud-ring-cw { animation-duration: 18s; }
+.hud-state-speaking .hud-ring-ccw { animation-duration: 14s; }
+.hud-state-speaking .mantra-spiral-cw { animation-duration: 20s; }
+.hud-state-speaking .holo-pulse-ring {
+  animation: hudSpeakRipple 1.6s ease-out infinite;
+  stroke: #ffc664;
+}
+
+.hud-speak-ripple {
+  animation: hudSpeakRipple 1.6s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.hud-listen-ripple {
+  animation: hudListenPulse 1.5s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Pause all animations when tab is hidden */
+.hud-paused .holo-card-3d,
+.hud-paused .hud-ring-cw,
+.hud-paused .hud-ring-ccw,
+.hud-paused .mantra-spiral-cw,
+.hud-paused .mantra-spiral-ccw,
+.hud-paused .mantra-orbit-cw,
+.hud-paused .holo-pulse-ring,
+.hud-paused .hud-speak-ripple,
+.hud-paused .hud-listen-ripple {
+  animation-play-state: paused !important;
+}
+
+/* Respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .holo-card-3d,
+  .hud-ring-cw,
+  .hud-ring-ccw,
+  .mantra-spiral-cw,
+  .mantra-spiral-ccw,
+  .mantra-orbit-cw,
+  .holo-pulse-ring,
+  .hud-speak-ripple,
+  .hud-listen-ripple {
+    animation: none !important;
+  }
+}
+
+.hud-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.hud-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.hud-scroll::-webkit-scrollbar-thumb {
+  background: rgba(174, 210, 255, 0.25);
+  border-radius: 9999px;
+}
+
+.hud-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 198, 100, 0.45);
+}

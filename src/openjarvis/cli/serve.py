@@ -573,7 +573,8 @@ def serve(
     try:
         from openjarvis.speech._discovery import get_speech_backend
 
-        speech_backend = get_speech_backend(config)
+        allow_cloud = bool(getattr(config.speech, "allow_cloud_fallback", False))
+        speech_backend = get_speech_backend(config, allow_cloud_fallback=allow_cloud)
         if speech_backend:
             console.print(f"  Speech: [cyan]{speech_backend.backend_id}[/cyan]")
     except Exception as exc:
