@@ -73,7 +73,7 @@ export const VedicInterface: React.FC = () => {
   const [modelName, setModelName] = useState<string>('');
   const [silenceSeconds, setSilenceSeconds] = useState<number>(1.8);
   const [wakeWordEnabled, setWakeWordEnabled] = useState<boolean>(false);
-  const [wakeWord, setWakeWord] = useState<string>('hey_jarvis');
+  const [wakeWord, setWakeWord] = useState<string>('hey_krishna');
   const [conversationTimeoutSeconds, setConversationTimeoutSeconds] = useState<number>(90);
   const [voiceIdEnabled, setVoiceIdEnabled] = useState<boolean>(false);
   const [voiceIdPanelOpen, setVoiceIdPanelOpen] = useState<boolean>(false);
@@ -505,13 +505,18 @@ export const VedicInterface: React.FC = () => {
     if (voice.isMuted) return 'Mic: Muted';
     if (voice.isSpeaking) return 'Speaking';
     if (voice.isTranscribing || isThinking) return 'Thinking';
-    if (voice.isAwake) return 'Awake · Listening';
+    if (voice.isAwake) {
+      return voice.awakeRemainingSec !== null
+        ? `Awake · Listening (${voice.awakeRemainingSec}s)`
+        : 'Awake · Listening';
+    }
     if (voice.isHearingSpeech && !wakeWordEnabled) return 'Listening';
     if (wakeWordEnabled) return `Waiting for ${voice.wakeDisplayName}`;
     return voice.micLive ? 'Mic: Live' : VOICE_LABELS[visualState];
   }, [
     isThinking,
     visualState,
+    voice.awakeRemainingSec,
     voice.isAwake,
     voice.isHearingSpeech,
     voice.isMuted,

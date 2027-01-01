@@ -183,6 +183,8 @@ export function useVedicVoice({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isAwake, setIsAwake] = useState(false);
+  const [awakeRemainingSec, setAwakeRemainingSec] = useState<number | null>(null);
+  const [lastSleepReason, setLastSleepReason] = useState<string | null>(null);
   const [isEnrolling, setIsEnrolling] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
@@ -213,6 +215,7 @@ export function useVedicVoice({
   const isAwakeRef = useRef(isAwake);
   isAwakeRef.current = isAwake;
   const awakeTimerRef = useRef<number | null>(null);
+  const awakeDeadlineRef = useRef<number | null>(null);
 
   // Enrollment capture intercept (uses the exact same active mic!)
   const enrollModeRef = useRef<{
@@ -255,34 +258,52 @@ export function useVedicVoice({
 
   const clearAwakeTimer = useCallback(() => {
     if (awakeTimerRef.current !== null) {
-      window.clearTimeout(awakeTimerRef.current);
+      window.clearInterval(awakeTimerRef.current);
       awakeTimerRef.current = null;
     }
+    awakeDeadlineRef.current = null;
+    setAwakeRemainingSec(null);
   }, []);
 
-  const returnToWaiting = useCallback(() => {
-    clearAwakeTimer();
-    isAwakeRef.current = false;
-    setIsAwake(false);
-  }, [clearAwakeTimer]);
+  const returnToWaiting = useCallback(
+    (reason = 'manual') => {
+      clearAwakeTimer();
+      isAwakeRef.current = false;
+      setIsAwake(false);
+      setLastSleepReason(reason);
+      console.info(`[VedicVoice] Returned to WAITING (reason: ${reason})`);
+    },
+    [clearAwakeTimer],
+  );
 
   const startAwakeTimer = useCallback(() => {
     clearAwakeTimer();
     if (!wakeEnabledRef.current) return;
-    const ms = Math.max(5000, convTimeoutSecRef.current * 1000);
-    awakeTimerRef.current = window.setTimeout(() => {
-      if (!isThinkingRef.current && !isSpeakingRef.current && !isTranscribingRef.current) {
-        console.info(`[VedicVoice] Conversation timeout (${convTimeoutSecRef.current}s) -> waiting`);
-        isAwakeRef.current = false;
-        setIsAwake(false);
+    const totalSec = Math.max(5, Math.round(convTimeoutSecRef.current));
+    const deadline = Date.now() + totalSec * 1000;
+    awakeDeadlineRef.current = deadline;
+    setAwakeRemainingSec(totalSec);
+
+    awakeTimerRef.current = window.setInterval(() => {
+      // Never expire while thinking, transcribing, or speaking TTS!
+      if (isThinkingRef.current || isSpeakingRef.current || isTranscribingRef.current) {
+        return;
       }
-    }, ms);
-    console.info(`[VedicVoice] Awake timer started (${convTimeoutSecRef.current}s)`);
-  }, [clearAwakeTimer]);
+      const dl = awakeDeadlineRef.current;
+      if (dl === null) return;
+      const rem = Math.max(0, Math.ceil((dl - Date.now()) / 1000));
+      setAwakeRemainingSec(rem);
+      if (rem <= 0) {
+        returnToWaiting(`silence_timeout_${totalSec}s`);
+      }
+    }, 1000);
+    console.info(`[VedicVoice] Awake countdown started (${totalSec}s)`);
+  }, [clearAwakeTimer, returnToWaiting]);
 
   const enterAwake = useCallback(() => {
     isAwakeRef.current = true;
     setIsAwake(true);
+    setLastSleepReason(null);
     console.info('[VedicVoice] Entered AWAKE conversation mode');
     startAwakeTimer();
   }, [startAwakeTimer]);
@@ -613,7 +634,7 @@ export function useVedicVoice({
                   : `Voice not recognized (score ${vr ? vr.score.toFixed(2) : '0.00'} / threshold ${vr ? vr.threshold.toFixed(2) : '?'}).`;
             onErrorRef.current(msg);
             if (isWakeClip && !isAwakeRef.current) {
-              returnToWaiting();
+              returnToWaiting('voice_id_rejected_on_wake');
             }
             return;
           }
@@ -655,7 +676,7 @@ export function useVedicVoice({
           const question = stripWakePhrase(rawText, wakeWordRef.current);
           // Stay awake after "Hey Jarvis" in both pause and one-breath cases.
           if (isSleepPhrase(question)) {
-            returnToWaiting();
+            returnToWaiting('sleep_phrase');
             onSleepPhraseRef.current?.();
             return;
           }
@@ -670,7 +691,7 @@ export function useVedicVoice({
 
         // Follow-up utterance while awake (or wake word disabled):
         if (wakeEnabledRef.current && isSleepPhrase(rawText)) {
-          returnToWaiting();
+          returnToWaiting('sleep_phrase');
           onSleepPhraseRef.current?.();
           return;
         }
@@ -717,7 +738,7 @@ export function useVedicVoice({
   }, []);
 
   const cleanupMic = useCallback(() => {
-    clearAwakeTimer();
+    // Do NOT clear awake state or timer on mic mute/restart — only timeout or sleep phrase ends conversation mode.
     cancelEnrollCapture();
     resetUtterance();
     preRollRef.current = [];
@@ -894,6 +915,8 @@ export function useVedicVoice({
     isTranscribing,
     isSpeaking,
     isAwake,
+    awakeRemainingSec,
+    lastSleepReason,
     isEnrolling,
     wakePhase,
     wakeDisplayName: formatWakeLabel(wakeWord),
