@@ -32,9 +32,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_KWS_MODEL_DIR = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 
-# Pre-tokenized BPE entries for "HEY KRISHNA" variants (verified against tokens.txt)
+# Pre-tokenized BPE entries for "HEY KRISHNA" / "KRISHNA" (verified against tokens.txt & live speech)
 DEFAULT_KEYWORDS_LINES = (
     "▁HE Y ▁K RI SH N A @HEY_KRISHNA",
+    "▁HE Y ▁K R ISH N A @HEY_KRISHNA",
+    "▁K R ISH N A @KRISHNA",
     "▁K RI SH N A @KRISHNA",
 )
 
@@ -120,6 +122,8 @@ class SherpaKwsDetector:
                 raise RuntimeError(self._last_error)
 
             kw_file = _ensure_keywords_file(self._model_dir, self._wake_word)
+            # Map config threshold (default 0.5) to sherpa-onnx's working range (~0.25 at 0.5).
+            kws_thr = max(0.15, min(0.55, 0.5 - (self._threshold * 0.5)))
             try:
                 self._spotter = sherpa_onnx.KeywordSpotter(
                     tokens=str(tokens),
@@ -129,8 +133,8 @@ class SherpaKwsDetector:
                     num_threads=2,
                     max_active_paths=4,
                     keywords_file=str(kw_file),
-                    keywords_score=1.5,
-                    keywords_threshold=max(0.05, min(0.95, 1.0 - self._threshold)),
+                    keywords_score=1.8,
+                    keywords_threshold=kws_thr,
                     num_trailing_blanks=1,
                     provider="cpu",
                 )
@@ -194,7 +198,7 @@ class SherpaKwsDetector:
         detected = bool(hit)
         return WakeWordResult(
             detected=detected,
-            wake_word=self._wake_word,
+            wake_word=hit if detected else self._wake_word,
             score=1.0 if detected else 0.0,
             threshold=self._threshold,
         )

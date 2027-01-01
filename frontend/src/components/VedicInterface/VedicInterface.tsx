@@ -40,6 +40,7 @@ import {
   useVedicVoice,
   type VoiceIdStatus,
   type VoiceIdVerifyResult,
+  type WakeDebugEvent,
 } from './useVedicVoice';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
 import './vedic.css';
@@ -79,6 +80,8 @@ export const VedicInterface: React.FC = () => {
   const [voiceIdPanelOpen, setVoiceIdPanelOpen] = useState<boolean>(false);
   const [voiceIdStatus, setVoiceIdStatus] = useState<VoiceIdStatus | null>(null);
   const [lastVoiceMatch, setLastVoiceMatch] = useState<VoiceIdVerifyResult | null>(null);
+  const [lastWakeEvent, setLastWakeEvent] = useState<WakeDebugEvent | null>(null);
+  const [wakeTestMode, setWakeTestMode] = useState<boolean>(false);
   const [voiceIdNotice, setVoiceIdNotice] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<'forget' | 'relearn' | null>(null);
   const [providerModalOpen, setProviderModalOpen] = useState<boolean>(false);
@@ -239,6 +242,12 @@ export const VedicInterface: React.FC = () => {
     replyLanguage,
     preferCloudVoice,
     onVoiceIdResult: (res) => setLastVoiceMatch(res),
+    onWakeDebug: (ev) => {
+      setLastWakeEvent(ev);
+      console.info(
+        `[WakeTest] ${ev.detected ? 'DETECTED' : 'NOT DETECTED'} engine=${ev.engine} kw=${ev.wake_word} score=${ev.score} thr=${ev.threshold} (${ev.ms}ms)`,
+      );
+    },
     onSleepPhrase: () => setErrorMsg(null),
     onTranscript: (text, timings) => {
       setErrorMsg(null);
@@ -791,6 +800,26 @@ export const VedicInterface: React.FC = () => {
         </div>
       </header>
 
+      {/* Live Wake Word Test Mode banner (no audio saved) */}
+      {wakeTestMode && (
+        <div
+          className="relative z-20 max-w-2xl mx-auto mt-2 px-4 py-1.5 rounded-full hud-font-mono text-xs flex items-center gap-2"
+          style={{
+            backgroundColor: 'rgba(15, 13, 24, 0.92)',
+            border: lastWakeEvent?.detected
+              ? '1px solid rgba(110, 231, 183, 0.6)'
+              : '1px solid rgba(174, 210, 255, 0.35)',
+            color: lastWakeEvent?.detected ? '#6ee7b7' : '#e6e0f0',
+          }}
+        >
+          <span>
+            {lastWakeEvent
+              ? `[${lastWakeEvent.at}] ${lastWakeEvent.detected ? 'DETECTED' : 'NOT DETECTED'} · ${lastWakeEvent.engine} · ${lastWakeEvent.wake_word} · score=${lastWakeEvent.score} · ${lastWakeEvent.ms}ms`
+              : `Wake Test Mode ON — say "${voice.wakeDisplayName}" or any phrase (no audio saved)`}
+          </span>
+        </div>
+      )}
+
       {/* Real error notice */}
       {(errorMsg || statusWarning) && (
         <div
@@ -1009,6 +1038,30 @@ export const VedicInterface: React.FC = () => {
                   <span style={{ color: lastVoiceMatch.verified ? 'var(--h-success)' : 'var(--h-error)' }}>
                     {lastVoiceMatch.score.toFixed(3)} ({lastVoiceMatch.reason})
                   </span>
+                </div>
+              )}
+              <div className="pt-2 flex items-center justify-between" style={{ borderTop: '1px solid rgba(174,210,255,0.14)' }}>
+                <span>Wake Test Mode:</span>
+                <button
+                  type="button"
+                  onClick={() => setWakeTestMode((v) => !v)}
+                  className="px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: wakeTestMode ? 'var(--h-primary)' : 'var(--h-surface-high)',
+                    color: wakeTestMode ? 'var(--h-on-primary)' : 'var(--h-tertiary)',
+                    border: '1px solid rgba(174,210,255,0.3)',
+                  }}
+                >
+                  {wakeTestMode ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              {lastWakeEvent && (
+                <div className="text-[11px] leading-snug">
+                  Last wake:{' '}
+                  <span style={{ color: lastWakeEvent.detected ? 'var(--h-success)' : 'var(--h-error)' }}>
+                    {lastWakeEvent.detected ? 'DETECTED' : 'MISSED'}
+                  </span>{' '}
+                  · {lastWakeEvent.engine} · {lastWakeEvent.wake_word} · {lastWakeEvent.ms}ms
                 </div>
               )}
             </div>

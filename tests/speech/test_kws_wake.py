@@ -48,5 +48,5 @@ def test_kws_detect_matches_when_spotter_returns_keyword(tmp_path: Path) -> None
 
     assert res.detected is True
     assert res.score == 1.0
-    assert res.wake_word == "hey_krishna"
+    assert res.wake_word == "HEY_KRISHNA"
     fake_spotter.reset_stream.assert_called_once_with(fake_stream)

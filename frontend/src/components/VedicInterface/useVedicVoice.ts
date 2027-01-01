@@ -135,6 +135,16 @@ function encodeWav(chunks: Float32Array[], sampleRate: number): Blob {
   return new Blob([wav], { type: 'audio/wav' });
 }
 
+export interface WakeDebugEvent {
+  detected: boolean;
+  wake_word: string;
+  score: number;
+  threshold: number;
+  engine: string;
+  ms: number;
+  at: string;
+}
+
 interface UseVedicVoiceOptions {
   silenceSeconds: number;
   conversationTimeoutSeconds?: number;
@@ -146,6 +156,7 @@ interface UseVedicVoiceOptions {
   replyLanguage?: 'en' | 'kn';
   preferCloudVoice?: boolean;
   onVoiceIdResult?: (result: VoiceIdVerifyResult) => void;
+  onWakeDebug?: (event: WakeDebugEvent) => void;
   onSleepPhrase?: () => void;
   onTranscript: (text: string, timings: { sttMs: number; eosAt: number }) => void;
   onError: (message: string) => void;
@@ -172,6 +183,7 @@ export function useVedicVoice({
   replyLanguage = 'en',
   preferCloudVoice = false,
   onVoiceIdResult,
+  onWakeDebug,
   onSleepPhrase,
   onTranscript,
   onError,
@@ -231,6 +243,8 @@ export function useVedicVoice({
   onFirstAudioRef.current = onFirstAudio;
   const onVoiceIdResultRef = useRef(onVoiceIdResult);
   onVoiceIdResultRef.current = onVoiceIdResult;
+  const onWakeDebugRef = useRef(onWakeDebug);
+  onWakeDebugRef.current = onWakeDebug;
   const onSleepPhraseRef = useRef(onSleepPhrase);
   onSleepPhraseRef.current = onSleepPhrase;
 
@@ -533,15 +547,33 @@ export function useVedicVoice({
   );
 
   const checkWakeWord = useCallback(async (wavBlob: Blob): Promise<boolean> => {
+    const t0 = performance.now();
     try {
       const res = await fetch('/v1/speech/wake/detect', {
         method: 'POST',
         headers: { 'Content-Type': 'audio/wav' },
         body: wavBlob,
       });
+      const ms = Math.round(performance.now() - t0);
       if (!res.ok) return false;
-      const data = (await res.json()) as { detected?: boolean };
-      return Boolean(data.detected);
+      const data = (await res.json()) as {
+        detected?: boolean;
+        wake_word?: string;
+        score?: number;
+        threshold?: number;
+        engine?: string;
+      };
+      const detected = Boolean(data.detected);
+      onWakeDebugRef.current?.({
+        detected,
+        wake_word: data.wake_word || wakeWordRef.current,
+        score: typeof data.score === 'number' ? data.score : 0,
+        threshold: typeof data.threshold === 'number' ? data.threshold : 0.5,
+        engine: data.engine || 'unknown',
+        ms,
+        at: new Date().toLocaleTimeString(),
+      });
+      return detected;
     } catch {
       return false;
     }

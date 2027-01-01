@@ -1289,11 +1289,17 @@ async def wake_detect(request: Request):
     except Exception as exc:
         logger.exception("Wake-word detection failed")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    engine_name = (
+        "sherpa-onnx-kws"
+        if detector.__class__.__name__ == "SherpaKwsDetector"
+        else "openwakeword"
+    )
     return {
         "detected": result.detected,
         "wake_word": result.wake_word,
         "score": result.score,
         "threshold": result.threshold,
+        "engine": engine_name,
     }
 
 
