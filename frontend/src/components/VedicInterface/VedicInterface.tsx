@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
+  Activity,
   AlertCircle,
   AudioWaveform,
   Box,
@@ -49,6 +50,7 @@ import { ProviderSettingsModal } from './ProviderSettingsModal';
 import { DailyPanel } from './DailyPanel';
 import { ToolsPanel } from './ToolsPanel';
 import { ConnectionsPanel } from './ConnectionsPanel';
+import { FinishingPanel } from './FinishingPanel';
 import './vedic.css';
 
 interface ChatMessage {
@@ -94,6 +96,7 @@ export const VedicInterface: React.FC = () => {
   const [dailyPanelOpen, setDailyPanelOpen] = useState<boolean>(false);
   const [toolsPanelOpen, setToolsPanelOpen] = useState<boolean>(false);
   const [connectionsPanelOpen, setConnectionsPanelOpen] = useState<boolean>(false);
+  const [finishingPanelOpen, setFinishingPanelOpen] = useState<boolean>(false);
   const [chatSource, setChatSource] = useState<'cloud' | 'local'>('local');
   const [activeProviderName, setActiveProviderName] = useState<string>('ollama');
   const [replyLanguage, setReplyLanguage] = useState<'en' | 'kn'>('en');
@@ -545,6 +548,17 @@ export const VedicInterface: React.FC = () => {
     wakeWordEnabled,
   ]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        voice.toggleMute();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [voice]);
+
   const handleMicToggle = () => {
     setErrorMsg(null);
     voice.toggleMute();
@@ -762,7 +776,29 @@ export const VedicInterface: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setFinishingPanelOpen((open) => !open);
+              setConnectionsPanelOpen(false);
+              setToolsPanelOpen(false);
+              setDailyPanelOpen(false);
+              setVoiceIdPanelOpen(false);
+            }}
+            aria-label="Open Health and Backup panel"
+            title="Health Panel, Safe Backup & Start with Windows"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer transition-colors"
+            style={{
+              backgroundColor: finishingPanelOpen ? 'var(--h-primary)' : 'var(--h-surface-high)',
+              color: finishingPanelOpen ? 'var(--h-on-primary)' : 'var(--h-tertiary)',
+              border: '1px solid rgba(174, 210, 255, 0.4)',
+            }}
+          >
+            <Activity className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setConnectionsPanelOpen((open) => !open);
+              setFinishingPanelOpen(false);
               setToolsPanelOpen(false);
               setDailyPanelOpen(false);
               setVoiceIdPanelOpen(false);
@@ -1328,6 +1364,9 @@ export const VedicInterface: React.FC = () => {
           )}
         </aside>
       )}
+
+      {/* Phase 8 Health Panel, Safe Backups & Start with Windows */}
+      {finishingPanelOpen && <FinishingPanel onClose={() => setFinishingPanelOpen(false)} />}
 
       {/* Phase 7 Connections: Google Calendar, Gmail (read/draft only) & Telegram */}
       {connectionsPanelOpen && <ConnectionsPanel onClose={() => setConnectionsPanelOpen(false)} />}

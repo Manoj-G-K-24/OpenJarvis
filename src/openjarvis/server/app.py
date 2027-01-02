@@ -486,12 +486,14 @@ def create_app(
     from openjarvis.server.daily_routes import daily_router
     from openjarvis.server.phase6_routes import phase6_router
     from openjarvis.server.connections_routes import connections_router
+    from openjarvis.server.finishing_routes import finishing_router
     from openjarvis.core.daily_store import start_reminder_scheduler, stop_reminder_scheduler
 
     app.include_router(provider_router)
     app.include_router(daily_router)
     app.include_router(phase6_router)
     app.include_router(connections_router)
+    app.include_router(finishing_router)
     start_reminder_scheduler()
 
     @app.on_event("shutdown")

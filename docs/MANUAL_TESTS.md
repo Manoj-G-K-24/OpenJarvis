@@ -82,3 +82,14 @@
 4. Live Gmail draft creation appearing in Gmail Drafts (never sent).
 5. Live expired-token / revoked-access reconnect flow in Google.
 6. Live Telegram bot token entry, in-app **Detect my chat_id**, **Lock**, and live bot polling from a real Telegram account.
+
+
+---
+
+## Phase 8 (`feature/finishing`) — Untested Live Items
+1. Double-click `scripts/start_krishna.bat` and verify it launches the server and opens `http://127.0.0.1:8000`.
+2. Double-click `scripts/start_krishna_orb.bat` and verify the compact floating Edge app window (`420x420`) works cleanly.
+3. Press **`Ctrl+Alt+M`** in the browser window and verify the microphone toggles mute/unmute.
+4. Click **Start with Windows → ON**, verify `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\KrishnaAssistant.bat` is created, then toggle it back **OFF** if you prefer manual start.
+5. Open the **Health & Backup** (pulse icon) panel → click **Create Backup** → inspect the zip in `C:\Users\manoj\.openjarvis\backups\` and confirm it contains no keys, tokens, or voiceprints.
+6. *(Note: native OS tray icon / always-on-top Tauri orb wrapper is not built yet; `start_krishna_orb.bat` provides the compact floating orb window.)*
