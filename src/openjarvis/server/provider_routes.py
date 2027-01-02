@@ -406,6 +406,25 @@ async def routed_chat(request: Request):
 
             return StreamingResponse(_p6_stream(), media_type="text/event-stream")
 
+        # Phase 7: Google Calendar (read-only) & Gmail (read/draft only, send hard-blocked).
+        # NEVER sends email or calendar text to Gemini without explicit approval.
+        from openjarvis.core.connections import try_connections_command
+
+        p7_res = await try_connections_command(last_user_text, reply_language=lang)
+        if p7_res.get("handled"):
+            async def _p7_stream():
+                meta = {
+                    "type": "meta",
+                    "source": "local-connections",
+                    "provider": "connections",
+                    "model": p7_res.get("action", "connection"),
+                }
+                yield f"data: {json.dumps(meta)}\n\n"
+                yield f"data: {json.dumps({'type': 'delta', 'content': p7_res.get('reply', '')})}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(_p7_stream(), media_type="text/event-stream")
+
     async def _stream():
         source = "local"
         used_provider = active["provider"]

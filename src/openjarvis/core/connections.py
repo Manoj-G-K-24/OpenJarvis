@@ -432,6 +432,94 @@ def handle_telegram_message(sender_chat_id: str, text: str, *, path: Optional[Pa
     return "Telegram accepts safe local queries only (time, date, brief, reminders). Emails, files, clipboard, and approvals are blocked here."
 
 
+# ---------------------------------------------------------------------------
+# Voice & Text Chat Router (EN + KN) — NEVER sends emails/events to Gemini
+# ---------------------------------------------------------------------------
+
+
+async def try_connections_command(text: str, *, reply_language: str = "en") -> dict[str, Any]:
+    """Handle Calendar & Gmail requests directly from voice/text chat (EN + KN)."""
+    raw = (text or "").strip()
+    low = raw.lower()
+    if not raw:
+        return {"handled": False}
+
+    # Privacy guard: never send email or calendar data to Gemini without approval!
+    if re.search(r"\b(send|share|use)\b.*\b(email|emails|gmail|calendar|event|events)\b.*\b(gemini|cloud|online)\b", low):
+        return {
+            "handled": True,
+            "action": "cloud_privacy_prompt",
+            "reply": (
+                "ಇಮೇಲ್ ಅಥವಾ ಕ್ಯಾಲೆಂಡರ್ ಮಾಹಿತಿಯನ್ನು ಅನುಮತಿ ಇಲ್ಲದೆ Gemini ಗೆ ಕಳುಹಿಸುವುದಿಲ್ಲ."
+                if reply_language == "kn"
+                else "I will never send your emails or calendar events to Gemini without your approval."
+            ),
+        }
+
+    # Hard block any chat attempt to send an email!
+    if re.search(r"\b(send (?:an? )?e?mail|mail to|send draft)\b", low) or "ಇಮೇಲ್ ಕಳುಹಿಸು" in raw:
+        log_action("gmail_send_blocked", "chat_request")
+        return {
+            "handled": True,
+            "action": "gmail_send_blocked",
+            "reply": (
+                "ಇಮೇಲ್ ಕಳುಹಿಸುವುದನ್ನು ಶಾಶ್ವತವಾಗಿ ನಿಷೇಧಿಸಲಾಗಿದೆ. ನಾನು ಕೇವಲ ಡ್ರಾಫ್ಟ್ (draft) ಮಾತ್ರ ಉಳಿಸಬಲ್ಲೆ."
+                if reply_language == "kn"
+                else "Sending emails is permanently disabled. I can only read your inbox and save drafts — please send from Gmail yourself."
+            ),
+        }
+
+    # Google Calendar (read-only)
+    if re.search(r"\b(my calendar|on my calendar|upcoming events|today'?s events|my schedule|calendar)\b", low) or "ಕ್ಯಾಲೆಂಡರ್" in raw or "ಇಂದಿನ ಕಾರ್ಯಕ್ರಮ" in raw:
+        res = await get_calendar_events(max_results=5)
+        if not res.get("ok"):
+            msg = res.get("message") or "Google Calendar is not connected yet."
+            if res.get("reconnect_required"):
+                msg = f"Google sign-in expired. Open Connections and click Reconnect Google. ({msg})"
+            return {"handled": True, "action": "calendar", "reply": msg}
+        events = res.get("events") or []
+        if not events:
+            return {
+                "handled": True,
+                "action": "calendar",
+                "reply": (
+                    "ನಿಮ್ಮ ಕ್ಯಾಲೆಂಡರ್‌ನಲ್ಲಿ ಮುಂದಿನ ಕಾರ್ಯಕ್ರಮಗಳಿಲ್ಲ."
+                    if reply_language == "kn"
+                    else "You have no upcoming events on your calendar. (Source: Google Calendar, read-only)"
+                ),
+            }
+        lines = "\n".join(f"• {e['summary']} ({e['start']})" for e in events)
+        return {
+            "handled": True,
+            "action": "calendar",
+            "reply": f"Upcoming events (Source: Google Calendar — read-only, untrusted data):\n{lines}",
+        }
+
+    # Gmail inbox (read-only)
+    if re.search(r"\b(check (?:my )?e?mails?|read (?:my )?(?:e?mails?|inbox)|my inbox|recent e?mails?|any e?mails?)\b", low) or "ಇಮೇಲ್" in raw:
+        res = await list_gmail_messages(max_results=5)
+        if not res.get("ok"):
+            msg = res.get("message") or "Gmail is not connected yet."
+            if res.get("reconnect_required"):
+                msg = f"Google sign-in expired. Open Connections and click Reconnect Google. ({msg})"
+            return {"handled": True, "action": "gmail_read", "reply": msg}
+        msgs = res.get("messages") or []
+        if not msgs:
+            return {
+                "handled": True,
+                "action": "gmail_read",
+                "reply": "ನಿಮ್ಮ ಇನ್‌ಬಾಕ್ಸ್‌ನಲ್ಲಿ ಇಮೇಲ್‌ಗಳಿಲ್ಲ." if reply_language == "kn" else "No recent messages in your inbox. (Source: Gmail, read-only)",
+            }
+        lines = "\n".join(f"• {m['subject']} — {m['from']}" for m in msgs)
+        return {
+            "handled": True,
+            "action": "gmail_read",
+            "reply": f"Recent inbox messages (Source: Gmail — read-only, untrusted data):\n{lines}",
+        }
+
+    return {"handled": False}
+
+
 __all__ = [
     "GOOGLE_REDIRECT_URI",
     "GOOGLE_SCOPES",

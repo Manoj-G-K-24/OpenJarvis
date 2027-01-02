@@ -461,7 +461,12 @@ def stop_reminder_scheduler() -> None:
 # ---------------------------------------------------------------------------
 
 
-def build_morning_brief(*, reply_language: str = "en", path: Optional[Path] = None) -> str:
+def build_morning_brief(
+    *,
+    reply_language: str = "en",
+    path: Optional[Path] = None,
+    calendar_events: Optional[list[dict[str, str]]] = None,
+) -> str:
     now = _dt.datetime.now()
     p = get_profile(path)
     name = f" {p['user_name']}" if p["user_name"] else ""
@@ -472,18 +477,39 @@ def build_morning_brief(*, reply_language: str = "en", path: Optional[Path] = No
     missed = [r for r in reminders if r["status"] == "missed"]
     fired = [r for r in reminders if r["status"] == "fired"]
 
+    cal_text_en = (
+        f" Calendar ({len(calendar_events)}): " + "; ".join(f"{e['summary']} ({e['start']})" for e in calendar_events[:3]) + "."
+        if calendar_events
+        else ""
+    )
+    cal_text_kn = (
+        f" ಕ್ಯಾಲೆಂಡರ್ ({len(calendar_events)}): " + "; ".join(f"{e['summary']} ({e['start']})" for e in calendar_events[:3]) + "."
+        if calendar_events
+        else ""
+    )
+    unconnected_en = (
+        " Note: weather and email are not connected yet."
+        if calendar_events is not None
+        else " Note: weather, email, and calendar are not connected yet."
+    )
+    unconnected_kn = (
+        " ಹವಾಮಾನ ಮತ್ತು ಇಮೇಲ್ ಇನ್ನೂ ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ."
+        if calendar_events is not None
+        else " ಹವಾಮಾನ, ಇಮೇಲ್ ಮತ್ತು ಕ್ಯಾಲೆಂಡರ್ ಇನ್ನೂ ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ."
+    )
+
     if reply_language == "kn":
         return (
             f"ಶುಭೋದಯ{name}! ಇಂದು {now.strftime('%A, %d %B %Y')}, ಸಮಯ {now.strftime('%I:%M %p')}. "
             f"ನಿಮ್ಮಲ್ಲಿ {len(notes)} ಟಿಪ್ಪಣಿಗಳು, {len(memories)} ನೆನಪುಗಳು, "
-            f"{len(pending)} ಬರುವ ಜ್ಞಾಪನೆಗಳು, {len(fired)} ಪೂರ್ಣಗೊಂಡವು ಮತ್ತು {len(missed)} ತಪ್ಪಿದ ಜ್ಞಾಪನೆಗಳಿವೆ. "
-            "ಹವಾಮಾನ, ಇಮೇಲ್ ಮತ್ತು ಕ್ಯಾಲೆಂಡರ್ ಇನ್ನೂ ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ."
+            f"{len(pending)} ಬರುವ ಜ್ಞಾಪನೆಗಳು, {len(fired)} ಪೂರ್ಣಗೊಂಡವು ಮತ್ತು {len(missed)} ತಪ್ಪಿದ ಜ್ಞಾಪನೆಗಳಿವೆ."
+            f"{cal_text_kn}{unconnected_kn}"
         )
     return (
         f"Good morning{name}! Today is {now.strftime('%A, %d %B %Y')}, {now.strftime('%I:%M %p').lstrip('0')}. "
         f"You have {len(notes)} note(s), {len(memories)} memory item(s), "
-        f"{len(pending)} upcoming reminder(s), {len(fired)} fired, and {len(missed)} missed. "
-        "Note: weather, email, and calendar are not connected yet."
+        f"{len(pending)} upcoming reminder(s), {len(fired)} fired, and {len(missed)} missed."
+        f"{cal_text_en}{unconnected_en}"
     )
 
 
