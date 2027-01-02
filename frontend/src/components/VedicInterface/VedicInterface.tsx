@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AudioWaveform,
   Box,
+  CalendarClock,
   MessageSquare,
   Mic,
   MicOff,
@@ -43,6 +44,7 @@ import {
   type WakeDebugEvent,
 } from './useVedicVoice';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
+import { DailyPanel } from './DailyPanel';
 import './vedic.css';
 
 interface ChatMessage {
@@ -85,6 +87,7 @@ export const VedicInterface: React.FC = () => {
   const [voiceIdNotice, setVoiceIdNotice] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<'forget' | 'relearn' | null>(null);
   const [providerModalOpen, setProviderModalOpen] = useState<boolean>(false);
+  const [dailyPanelOpen, setDailyPanelOpen] = useState<boolean>(false);
   const [chatSource, setChatSource] = useState<'cloud' | 'local'>('local');
   const [activeProviderName, setActiveProviderName] = useState<string>('ollama');
   const [replyLanguage, setReplyLanguage] = useState<'en' | 'kn'>('en');
@@ -753,7 +756,26 @@ export const VedicInterface: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setDailyPanelOpen((open) => !open);
+              setVoiceIdPanelOpen(false);
+            }}
+            aria-label="Open Memory and Daily panel"
+            title="Memory, Notes, Reminders & Profile (local only)"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer transition-colors"
+            style={{
+              backgroundColor: dailyPanelOpen ? 'var(--h-primary)' : 'var(--h-surface-high)',
+              color: dailyPanelOpen ? 'var(--h-on-primary)' : 'var(--h-tertiary)',
+              border: '1px solid rgba(174, 210, 255, 0.4)',
+            }}
+          >
+            <CalendarClock className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setVoiceIdPanelOpen((open) => !open);
+              setDailyPanelOpen(false);
               setConfirmAction(null);
             }}
             aria-label="Voice ID settings"
@@ -1258,6 +1280,11 @@ export const VedicInterface: React.FC = () => {
             </div>
           )}
         </aside>
+      )}
+
+      {/* Local Memory, Notes, Reminders & Profile Panel (Phase 5) */}
+      {dailyPanelOpen && (
+        <DailyPanel language={replyLanguage} onClose={() => setDailyPanelOpen(false)} />
       )}
 
       {/* Provider & API Key Settings Modal */}

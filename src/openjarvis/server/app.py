@@ -483,8 +483,17 @@ def create_app(
     app.include_router(research_router)
     app.include_router(analytics_router)
     from openjarvis.server.provider_routes import provider_router
+    from openjarvis.server.daily_routes import daily_router
+    from openjarvis.core.daily_store import start_reminder_scheduler, stop_reminder_scheduler
 
     app.include_router(provider_router)
+    app.include_router(daily_router)
+    start_reminder_scheduler()
+
+    @app.on_event("shutdown")
+    async def _shutdown_reminders() -> None:
+        stop_reminder_scheduler()
+
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup

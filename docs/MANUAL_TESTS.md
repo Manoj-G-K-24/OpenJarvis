@@ -60,3 +60,14 @@
 3. Test **`"open notepad"`** and **`"close notepad"`** (allowlisted apps only).
 4. Test **`"set a timer for 10 seconds"`**.
 5. Check `~/.openjarvis/action_log.jsonl` records each action cleanly with secrets redacted.
+
+---
+
+## Phase 5 (`feature/memory-daily`) — Local Memory, Notes, Reminders & Daily Use
+1. Hard-refresh **`http://127.0.0.1:8000`** (`Ctrl+Shift+R`) and click the **Memory & Daily (calendar-clock)** icon in the top bar.
+2. Under **You**, set what to call you (e.g. `Manoj`), **Tone**, and **Answer Length**, then click **Save Persona Settings**.
+3. Type or say **`"remember that my bike key is on the shelf"`** (or **`"ನೆನಪಿಟ್ಟುಕೋ ನಾಳೆ ಮೀಟಿಂಗ್ ಇದೆ"`**) — confirm it saves locally under **Memory** and never auto-saves normal chat.
+4. Type **`"send my notes to gemini"`** — confirm Krishna **asks for approval** and does NOT call Gemini.
+5. Add a reminder (e.g. 0.2 min), wait ~15 s → confirm status changes from `PENDING` to `FIRED`.
+6. Type **`"morning brief"`** and **`"what did I miss?"`** — confirm it mentions weather, email, and calendar are **not connected yet**.
+7. Add, edit (via chat: `edit note #1 to ...`), and delete items in both English and Kannada.

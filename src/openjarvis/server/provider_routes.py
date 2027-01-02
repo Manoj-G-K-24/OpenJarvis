@@ -220,10 +220,14 @@ def _build_system_prompt(request: Request, reply_language: Optional[str] = None)
         if config is not None
         else "You are Krishna, a helpful personal AI assistant."
     )
+    from openjarvis.core.daily_store import format_persona_prompt
+
+    persona = format_persona_prompt()
+    combined = f"{base}\n{persona}".strip()
     lang = reply_language or get_voice_settings().get("reply_language", "en")
     if lang == "kn":
-        return f"{base}\n\n{KANNADA_SYSTEM_INSTRUCTION}".strip()
-    return base
+        return f"{combined}\n\n{KANNADA_SYSTEM_INSTRUCTION}".strip()
+    return combined
 
 
 async def _call_gemini(
@@ -363,6 +367,25 @@ async def routed_chat(request: Request):
                 yield "data: [DONE]\n\n"
 
             return StreamingResponse(_instant_stream(), media_type="text/event-stream")
+
+        # Phase 5: Local memory, notes, reminders, brief & cloud privacy guard.
+        # NEVER sends memories or notes to Gemini without explicit approval.
+        from openjarvis.core.daily_store import try_daily_command
+
+        daily_res = try_daily_command(last_user_text, reply_language=lang)
+        if daily_res.handled:
+            async def _daily_stream():
+                meta = {
+                    "type": "meta",
+                    "source": "local-daily",
+                    "provider": "local-store",
+                    "model": daily_res.action,
+                }
+                yield f"data: {json.dumps(meta)}\n\n"
+                yield f"data: {json.dumps({'type': 'delta', 'content': daily_res.reply})}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(_daily_stream(), media_type="text/event-stream")
 
     async def _stream():
         source = "local"
