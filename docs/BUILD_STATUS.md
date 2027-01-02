@@ -19,7 +19,7 @@
 | **Phase 4 (Instant commands)** | `main` (`2e99476f`) | ✅ Merged | No-LLM EN+KN commands + redacted action log passed & merged. |
 | **Phase 5 (Memory & daily use)** | `main` (`2e99476f`) | ✅ Merged | Memory, notes, reminders, Kannada memory, brief, persona settings passed & merged. |
 | **Phase 6 (Tools)** | `main` | ✅ Merged (browser click/form-fill pending) | Weather (Open-Meteo), web search (DuckDuckGo), RSS news (source-labeled), clipboard, user-chosen folder-restricted files, natural EN/KN browser-open & file routing, Study helper / translate-to-Kannada, UI approval cards (`X-Krishna-UI-Approval: user-click`). Browser clicking and automated form filling recorded as pending. |
-| **Phase 7 (Connections)** | — | ⬜ Pending | Google Calendar, Gmail (read + draft only, send blocked in code), Telegram locked to owner chat ID. |
+| **Phase 7 (Connections)** | `feature/connections` | ⏳ Built & tested (NOT merged) | Google Calendar (`calendar.readonly`), Gmail (read + draft ONLY — all send paths hard-blocked & tested HTTP 403), expired-OAuth reconnect prompt, Telegram DPAPI token + in-app `chat_id` detect/lock (no emails/files/clipboard/approvals over Telegram). `ConnectionsPanel` UI. |
 | **Phase 8 (Finishing)** | — | ⬜ Pending | Health panel, one-click start, start with Windows, mute shortcut, backup, floating Tauri orb & tray. |
 | **Phase 9 (Screen help & control)** | — | ⬜ Locked (off) | Do NOT start without explicit user approval. |
 

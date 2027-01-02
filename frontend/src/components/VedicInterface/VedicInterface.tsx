@@ -5,6 +5,7 @@ import {
   AudioWaveform,
   Box,
   CalendarClock,
+  Link2,
   MessageSquare,
   Mic,
   MicOff,
@@ -47,6 +48,7 @@ import {
 import { ProviderSettingsModal } from './ProviderSettingsModal';
 import { DailyPanel } from './DailyPanel';
 import { ToolsPanel } from './ToolsPanel';
+import { ConnectionsPanel } from './ConnectionsPanel';
 import './vedic.css';
 
 interface ChatMessage {
@@ -91,6 +93,7 @@ export const VedicInterface: React.FC = () => {
   const [providerModalOpen, setProviderModalOpen] = useState<boolean>(false);
   const [dailyPanelOpen, setDailyPanelOpen] = useState<boolean>(false);
   const [toolsPanelOpen, setToolsPanelOpen] = useState<boolean>(false);
+  const [connectionsPanelOpen, setConnectionsPanelOpen] = useState<boolean>(false);
   const [chatSource, setChatSource] = useState<'cloud' | 'local'>('local');
   const [activeProviderName, setActiveProviderName] = useState<string>('ollama');
   const [replyLanguage, setReplyLanguage] = useState<'en' | 'kn'>('en');
@@ -759,7 +762,28 @@ export const VedicInterface: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setConnectionsPanelOpen((open) => !open);
+              setToolsPanelOpen(false);
+              setDailyPanelOpen(false);
+              setVoiceIdPanelOpen(false);
+            }}
+            aria-label="Open Connections panel"
+            title="Google Calendar, Gmail (read/draft only) & Telegram"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer transition-colors"
+            style={{
+              backgroundColor: connectionsPanelOpen ? 'var(--h-primary)' : 'var(--h-surface-high)',
+              color: connectionsPanelOpen ? 'var(--h-on-primary)' : 'var(--h-tertiary)',
+              border: '1px solid rgba(174, 210, 255, 0.4)',
+            }}
+          >
+            <Link2 className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setToolsPanelOpen((open) => !open);
+              setConnectionsPanelOpen(false);
               setDailyPanelOpen(false);
               setVoiceIdPanelOpen(false);
             }}
@@ -1304,6 +1328,9 @@ export const VedicInterface: React.FC = () => {
           )}
         </aside>
       )}
+
+      {/* Phase 7 Connections: Google Calendar, Gmail (read/draft only) & Telegram */}
+      {connectionsPanelOpen && <ConnectionsPanel onClose={() => setConnectionsPanelOpen(false)} />}
 
       {/* Phase 6 Tools, Info Panels, Allowed Folders, Study & Approval Cards */}
       {toolsPanelOpen && <ToolsPanel onClose={() => setToolsPanelOpen(false)} />}
