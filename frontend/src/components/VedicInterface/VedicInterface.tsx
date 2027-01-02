@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Square,
   Terminal,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -45,6 +46,7 @@ import {
 } from './useVedicVoice';
 import { ProviderSettingsModal } from './ProviderSettingsModal';
 import { DailyPanel } from './DailyPanel';
+import { ToolsPanel } from './ToolsPanel';
 import './vedic.css';
 
 interface ChatMessage {
@@ -88,6 +90,7 @@ export const VedicInterface: React.FC = () => {
   const [confirmAction, setConfirmAction] = useState<'forget' | 'relearn' | null>(null);
   const [providerModalOpen, setProviderModalOpen] = useState<boolean>(false);
   const [dailyPanelOpen, setDailyPanelOpen] = useState<boolean>(false);
+  const [toolsPanelOpen, setToolsPanelOpen] = useState<boolean>(false);
   const [chatSource, setChatSource] = useState<'cloud' | 'local'>('local');
   const [activeProviderName, setActiveProviderName] = useState<string>('ollama');
   const [replyLanguage, setReplyLanguage] = useState<'en' | 'kn'>('en');
@@ -756,7 +759,27 @@ export const VedicInterface: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setToolsPanelOpen((open) => !open);
+              setDailyPanelOpen(false);
+              setVoiceIdPanelOpen(false);
+            }}
+            aria-label="Open Tools and Approvals panel"
+            title="Tools, Sources, Folders, Study & Approval Cards"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer transition-colors"
+            style={{
+              backgroundColor: toolsPanelOpen ? 'var(--h-primary)' : 'var(--h-surface-high)',
+              color: toolsPanelOpen ? 'var(--h-on-primary)' : 'var(--h-tertiary)',
+              border: '1px solid rgba(174, 210, 255, 0.4)',
+            }}
+          >
+            <Wrench className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setDailyPanelOpen((open) => !open);
+              setToolsPanelOpen(false);
               setVoiceIdPanelOpen(false);
             }}
             aria-label="Open Memory and Daily panel"
@@ -1281,6 +1304,9 @@ export const VedicInterface: React.FC = () => {
           )}
         </aside>
       )}
+
+      {/* Phase 6 Tools, Info Panels, Allowed Folders, Study & Approval Cards */}
+      {toolsPanelOpen && <ToolsPanel onClose={() => setToolsPanelOpen(false)} />}
 
       {/* Local Memory, Notes, Reminders & Profile Panel (Phase 5) */}
       {dailyPanelOpen && (

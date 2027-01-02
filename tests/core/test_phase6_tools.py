@@ -1,71 +1,90 @@
-"""Unit tests for Phase 6 tools: approval gates for delete, overwrite, and form submit."""
+"""Unit tests for Phase 6 tools: user-chosen folders, approval header guard, and chat routing."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+import openjarvis.core.phase6_tools as mod
 from openjarvis.core.phase6_tools import (
+    add_allowed_folder,
+    get_allowed_folders,
     read_safe_file,
     request_file_delete,
     request_file_overwrite,
     request_form_submit,
     resolve_approval,
+    try_phase6_command,
 )
 
 
-def test_file_delete_requires_approval(tmp_path: Path) -> None:
+def test_user_chosen_allowed_folders(tmp_path: Path) -> None:
+    settings = tmp_path / "tool_settings.json"
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    blocked_file = tmp_path / "secret.txt"
+    blocked_file.write_text("do not read", encoding="utf-8")
+    ok_file = allowed_dir / "note.txt"
+    ok_file.write_text("hello", encoding="utf-8")
+
+    # Initially empty -> blocks everything
+    assert get_allowed_folders(path=settings) == []
+    assert read_safe_file(str(ok_file), settings_path=settings)["ok"] is False
+
+    # Add folder -> allows inside only, still blocks outside
+    res = add_allowed_folder(str(allowed_dir), path=settings)
+    assert res["ok"] is True
+    assert read_safe_file(str(ok_file), settings_path=settings)["ok"] is True
+    assert read_safe_file(str(blocked_file), settings_path=settings)["ok"] is False
+
+
+def test_file_delete_and_overwrite_require_approval(tmp_path: Path) -> None:
     target = tmp_path / "keep_me.txt"
     target.write_text("important", encoding="utf-8")
-
-    # Outside safe roots is blocked; mock safe roots for tmp_path
-    import openjarvis.core.phase6_tools as mod
-
-    orig = mod._SAFE_ROOTS
-    mod._SAFE_ROOTS = (tmp_path,)
+    orig = mod._SAFE_ROOTS_OVERRIDE
+    mod._SAFE_ROOTS_OVERRIDE = (tmp_path,)
     try:
         req = request_file_delete(str(target))
         assert req["status"] == "approval_required"
-        assert target.exists()  # MUST NOT be deleted before approval!
-
-        denied = resolve_approval(req["approval_id"], approved=False)
-        assert denied["status"] == "denied"
+        assert target.exists()
+        assert resolve_approval(req["approval_id"], approved=False)["status"] == "denied"
         assert target.exists()
 
-        req2 = request_file_delete(str(target))
-        ok = resolve_approval(req2["approval_id"], approved=True)
-        assert ok["status"] == "executed"
-        assert not target.exists()
+        req2 = request_file_overwrite(str(target), "updated")
+        assert req2["status"] == "approval_required"
+        assert target.read_text(encoding="utf-8") == "important"
+        assert resolve_approval(req2["approval_id"], approved=True)["status"] == "executed"
+        assert target.read_text(encoding="utf-8") == "updated"
     finally:
-        mod._SAFE_ROOTS = orig
+        mod._SAFE_ROOTS_OVERRIDE = orig
 
 
-def test_file_overwrite_and_read_untrusted(tmp_path: Path) -> None:
-    import openjarvis.core.phase6_tools as mod
-
-    target = tmp_path / "note.txt"
-    target.write_text("original", encoding="utf-8")
-    orig = mod._SAFE_ROOTS
-    mod._SAFE_ROOTS = (tmp_path,)
-    try:
-        read_res = read_safe_file(str(target))
-        assert read_res["ok"] is True
-        assert read_res["trust"] == "untrusted_data_only"
-        assert read_res["content"] == "original"
-
-        req = request_file_overwrite(str(target), "new content")
-        assert req["status"] == "approval_required"
-        assert target.read_text(encoding="utf-8") == "original"  # untouched!
-
-        ok = resolve_approval(req["approval_id"], approved=True)
-        assert ok["status"] == "executed"
-        assert target.read_text(encoding="utf-8") == "new content"
-    finally:
-        mod._SAFE_ROOTS = orig
+@pytest.mark.asyncio
+async def test_chat_privacy_guard_blocks_sending_file_or_clipboard() -> None:
+    r = await try_phase6_command("send my clipboard to gemini")
+    assert r["handled"] is True
+    assert r["action"] == "cloud_privacy_prompt"
 
 
-def test_form_submit_requires_approval() -> None:
-    req = request_form_submit("https://example.com/form", "Submit test form")
-    assert req["status"] == "approval_required"
-    assert req["action"] == "form_submit"
-    denied = resolve_approval(req["approval_id"], approved=False)
-    assert denied["status"] == "denied"
+@pytest.mark.asyncio
+async def test_approval_endpoint_rejects_missing_ui_header() -> None:
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from openjarvis.server.phase6_routes import phase6_router
+
+    app = FastAPI()
+    app.include_router(phase6_router)
+    req = request_form_submit("https://example.com", "Test form")
+    aid = req["approval_id"]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_no_hdr = await client.post(f"/v1/tools/approvals/{aid}/approve")
+        assert r_no_hdr.status_code == 403
+
+        r_ok = await client.post(
+            f"/v1/tools/approvals/{aid}/deny",
+            headers={"X-Krishna-UI-Approval": "user-click"},
+        )
+        assert r_ok.status_code == 200

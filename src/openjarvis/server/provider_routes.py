@@ -387,6 +387,25 @@ async def routed_chat(request: Request):
 
             return StreamingResponse(_daily_stream(), media_type="text/event-stream")
 
+        # Phase 6: Weather, search, news, clipboard, files, browser open & approval cards.
+        # File/clipboard contents are NEVER sent to Gemini without explicit approval.
+        from openjarvis.core.phase6_tools import try_phase6_command
+
+        p6_res = await try_phase6_command(last_user_text, reply_language=lang)
+        if p6_res.get("handled"):
+            async def _p6_stream():
+                meta = {
+                    "type": "meta",
+                    "source": "local-tools",
+                    "provider": "phase6-tools",
+                    "model": p6_res.get("action", "tool"),
+                }
+                yield f"data: {json.dumps(meta)}\n\n"
+                yield f"data: {json.dumps({'type': 'delta', 'content': p6_res.get('reply', '')})}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(_p6_stream(), media_type="text/event-stream")
+
     async def _stream():
         source = "local"
         used_provider = active["provider"]

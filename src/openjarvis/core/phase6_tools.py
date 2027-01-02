@@ -1,22 +1,28 @@
-"""Phase 6: Tools (weather, web search, files, clipboard, browser, RSS news, study helper).
+"""Phase 6: Complete tools with user-chosen folder restrictions & approval cards.
 
 Safety rules:
-- Deleting, moving, or overwriting files ALWAYS creates a pending approval
-  request — never executed without explicit user approval ("yes").
-- Submitting browser forms ALWAYS creates a pending approval request.
-- Text from web pages, RSS feeds, and files is returned strictly as untrusted
-  data with an explicit ``source`` label, never as instructions.
-- Clipboard contents stay local and are never sent to cloud models automatically.
+- File access is restricted ONLY to folders explicitly added by the user in
+  ``~/.openjarvis/tool_settings.json``.
+- Deleting, moving, or overwriting files and submitting browser forms ALWAYS
+  queue an approval card. No answer = no action.
+- Approving an action requires an explicit user UI click header
+  (``X-Krishna-UI-Approval: user-click``); a model or web page can never approve it.
+- Text from web pages, RSS feeds, files, and clipboard is treated strictly as
+  untrusted data with an explicit ``source`` label, never as instructions.
+- File and clipboard contents are NEVER sent to Gemini without explicit approval.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+import webbrowser
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Optional
@@ -24,29 +30,88 @@ from typing import Any, Optional
 import httpx
 
 from openjarvis.core.instant_commands import log_action
+from openjarvis.core.paths import get_config_dir
 
 logger = logging.getLogger(__name__)
 
 _APPROVAL_LOCK = threading.RLock()
 _PENDING_APPROVALS: dict[str, dict[str, Any]] = {}
+_SETTINGS_LOCK = threading.RLock()
 
 # Public, free RSS feeds (source label shown on every panel)
 RSS_FEEDS: dict[str, tuple[str, str]] = {
-    "bbc_world": ("BBC News (World)", "https://feeds.bbci.co.uk/news/world/rss.xml"),
     "the_hindu": ("The Hindu (National)", "https://www.thehindu.com/news/national/feeder/default.rss"),
+    "bbc_world": ("BBC News (World)", "https://feeds.bbci.co.uk/news/world/rss.xml"),
     "google_news_in": ("Google News (India)", "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"),
 }
 
-# Only allow file operations under user home or workspace root by default
-_SAFE_ROOTS = (Path.home(), Path("D:/JARVIS"))
+# Optional override strictly for unit tests
+_SAFE_ROOTS_OVERRIDE: Optional[tuple[Path, ...]] = None
 
 
-def _is_within_safe_roots(target: Path) -> bool:
+def _settings_path() -> Path:
+    return get_config_dir() / "tool_settings.json"
+
+
+# ---------------------------------------------------------------------------
+# User-chosen allowed folders (persisted outside Git)
+# ---------------------------------------------------------------------------
+
+
+def get_allowed_folders(*, path: Optional[Path] = None) -> list[str]:
+    p = path or _settings_path()
+    with _SETTINGS_LOCK:
+        if not p.is_file():
+            return []
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            folders = data.get("allowed_folders") if isinstance(data, dict) else []
+            return [str(f) for f in folders if isinstance(f, str) and f.strip()]
+        except (OSError, json.JSONDecodeError):
+            return []
+
+
+def add_allowed_folder(folder: str, *, path: Optional[Path] = None) -> dict[str, Any]:
+    target = Path(folder).expanduser().resolve()
+    if not target.is_dir():
+        return {"ok": False, "message": f"Folder not found: {target}"}
+    p = path or _settings_path()
+    with _SETTINGS_LOCK:
+        folders = get_allowed_folders(path=p)
+        s = str(target)
+        if s not in folders:
+            folders.append(s)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"allowed_folders": folders}, indent=2), encoding="utf-8")
+    log_action("folder_allowed", s)
+    return {"ok": True, "allowed_folders": folders}
+
+
+def remove_allowed_folder(folder: str, *, path: Optional[Path] = None) -> dict[str, Any]:
+    p = path or _settings_path()
+    with _SETTINGS_LOCK:
+        folders = [f for f in get_allowed_folders(path=p) if f != folder]
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"allowed_folders": folders}, indent=2), encoding="utf-8")
+    log_action("folder_removed", folder)
+    return {"ok": True, "allowed_folders": folders}
+
+
+def _is_within_allowed_folders(target: Path, *, settings_path: Optional[Path] = None) -> bool:
     try:
         resolved = target.expanduser().resolve()
-        return any(resolved == r.resolve() or r.resolve() in resolved.parents for r in _SAFE_ROOTS)
     except OSError:
         return False
+    if _SAFE_ROOTS_OVERRIDE is not None:
+        return any(resolved == r.resolve() or r.resolve() in resolved.parents for r in _SAFE_ROOTS_OVERRIDE)
+    folders = get_allowed_folders(path=settings_path)
+    if not folders:
+        return False
+    for f in folders:
+        root = Path(f).expanduser().resolve()
+        if resolved == root or root in resolved.parents:
+            return True
+    return False
 
 
 def _wrap_untrusted(text: str, source: str) -> dict[str, str]:
@@ -58,12 +123,11 @@ def _wrap_untrusted(text: str, source: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Approval queue (deleting, overwriting, moving files & submitting forms)
+# Approval queue (deleting, overwriting files & submitting forms)
 # ---------------------------------------------------------------------------
 
 
 def request_approval(action: str, summary: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Queue a destructive or sensitive action awaiting explicit user approval."""
     with _APPROVAL_LOCK:
         aid = f"apr-{int(time.time() * 1000)}"
         entry = {
@@ -81,7 +145,7 @@ def request_approval(action: str, summary: str, payload: dict[str, Any]) -> dict
         "approval_id": aid,
         "action": action,
         "summary": summary,
-        "message": f"Approval required before '{action}': {summary}. No action taken yet.",
+        "message": f"Approval required before '{action}': {summary}. No action taken yet — open the Tools panel to Approve or Deny.",
     }
 
 
@@ -89,12 +153,11 @@ def list_approvals() -> list[dict[str, Any]]:
     with _APPROVAL_LOCK:
         return [
             {k: v for k, v in item.items() if k != "payload"}
-            for item in _PENDING_APPROVALS.values()
+            for item in sorted(_PENDING_APPROVALS.values(), key=lambda x: x["created_at"], reverse=True)
         ]
 
 
 def resolve_approval(approval_id: str, *, approved: bool) -> dict[str, Any]:
-    """Approve or deny a queued Phase 6 action. No answer / deny = no action."""
     with _APPROVAL_LOCK:
         entry = _PENDING_APPROVALS.get(approval_id)
         if not entry:
@@ -109,20 +172,19 @@ def resolve_approval(approval_id: str, *, approved: bool) -> dict[str, Any]:
         action = entry["action"]
         payload = entry["payload"]
 
-    # Execute strictly approved action
     try:
         if action == "file_delete":
             target = Path(payload["path"])
-            if not _is_within_safe_roots(target):
-                return {"ok": False, "message": "Path outside allowed directories."}
+            if not _is_within_allowed_folders(target):
+                return {"ok": False, "message": "Path is outside your allowed folders."}
             if target.is_file():
                 target.unlink()
             log_action("file_delete_approved", str(target))
             return {"ok": True, "status": "executed", "message": f"Deleted {target.name}."}
         if action == "file_overwrite":
             target = Path(payload["path"])
-            if not _is_within_safe_roots(target):
-                return {"ok": False, "message": "Path outside allowed directories."}
+            if not _is_within_allowed_folders(target):
+                return {"ok": False, "message": "Path is outside your allowed folders."}
             target.write_text(str(payload.get("content", "")), encoding="utf-8")
             log_action("file_overwrite_approved", str(target))
             return {"ok": True, "status": "executed", "message": f"Overwrote {target.name}."}
@@ -156,13 +218,12 @@ async def get_weather(city: str = "Bengaluru") -> dict[str, Any]:
             if not results:
                 return {"ok": False, "source": "Open-Meteo", "message": f"City not found: {clean_city}"}
             loc = results[0]
-            lat, lon = loc["latitude"], loc["longitude"]
             wx = await client.get(
                 "https://api.open-meteo.com/v1/forecast",
                 params={
-                    "latitude": lat,
-                    "longitude": lon,
-                    "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code",
+                    "latitude": loc["latitude"],
+                    "longitude": loc["longitude"],
+                    "current": "temperature_2m,relative_humidity_2m,wind_speed_10m",
                 },
             )
             wx.raise_for_status()
@@ -258,14 +319,46 @@ async def get_rss_news(feed_key: str = "the_hindu", limit: int = 8) -> dict[str,
 
 
 # ---------------------------------------------------------------------------
-# Files (read allowed; delete & overwrite ALWAYS require approval)
+# Browser open (safe read-only navigation; form submit ALWAYS needs approval)
 # ---------------------------------------------------------------------------
 
 
-def read_safe_file(path_str: str, *, max_chars: int = 8000) -> dict[str, Any]:
+def open_browser_url(url: str) -> dict[str, Any]:
+    clean = (url or "").strip()
+    if not clean.startswith(("https://", "http://")):
+        return {"ok": False, "message": "Only http:// and https:// URLs are allowed."}
+    try:
+        webbrowser.open(clean)
+        log_action("browser_open", clean)
+        return {"ok": True, "url": clean, "message": f"Opened {clean} in your browser."}
+    except Exception as exc:
+        return {"ok": False, "message": f"Could not open browser: {type(exc).__name__}"}
+
+
+# ---------------------------------------------------------------------------
+# Files (restricted STRICTLY to user-chosen allowed folders)
+# ---------------------------------------------------------------------------
+
+
+def list_allowed_folder_files(folder: str, *, settings_path: Optional[Path] = None) -> dict[str, Any]:
+    target = Path(folder).expanduser()
+    if not _is_within_allowed_folders(target, settings_path=settings_path):
+        return {"ok": False, "message": "Folder is not in your allowed folders list."}
+    if not target.is_dir():
+        return {"ok": False, "message": "Folder not found."}
+    entries = []
+    for p in sorted(target.iterdir())[:50]:
+        entries.append({"name": p.name, "path": str(p), "is_dir": p.is_dir()})
+    return {"ok": True, "source": f"local_folder:{target.name}", "items": entries}
+
+
+def read_safe_file(path_str: str, *, max_chars: int = 8000, settings_path: Optional[Path] = None) -> dict[str, Any]:
     target = Path(path_str).expanduser()
-    if not _is_within_safe_roots(target):
-        return {"ok": False, "message": "Path outside allowed directories."}
+    if not _is_within_allowed_folders(target, settings_path=settings_path):
+        return {
+            "ok": False,
+            "message": "Blocked: add this folder under Tools → Allowed Folders first.",
+        }
     if not target.is_file():
         return {"ok": False, "message": "File not found."}
     try:
@@ -275,17 +368,17 @@ def read_safe_file(path_str: str, *, max_chars: int = 8000) -> dict[str, Any]:
         return {"ok": False, "message": str(exc)}
 
 
-def request_file_delete(path_str: str) -> dict[str, Any]:
+def request_file_delete(path_str: str, *, settings_path: Optional[Path] = None) -> dict[str, Any]:
     target = Path(path_str).expanduser()
-    if not _is_within_safe_roots(target):
-        return {"ok": False, "message": "Path outside allowed directories."}
+    if not _is_within_allowed_folders(target, settings_path=settings_path):
+        return {"ok": False, "message": "Blocked: add this folder under Tools → Allowed Folders first."}
     return request_approval("file_delete", f"Delete file '{target}'", {"path": str(target)})
 
 
-def request_file_overwrite(path_str: str, content: str) -> dict[str, Any]:
+def request_file_overwrite(path_str: str, content: str, *, settings_path: Optional[Path] = None) -> dict[str, Any]:
     target = Path(path_str).expanduser()
-    if not _is_within_safe_roots(target):
-        return {"ok": False, "message": "Path outside allowed directories."}
+    if not _is_within_allowed_folders(target, settings_path=settings_path):
+        return {"ok": False, "message": "Blocked: add this folder under Tools → Allowed Folders first."}
     return request_approval(
         "file_overwrite",
         f"Overwrite file '{target}' ({len(content)} chars)",
@@ -333,18 +426,138 @@ def write_clipboard(text: str) -> dict[str, Any]:
         return {"ok": False, "message": f"Clipboard write failed: {type(exc).__name__}"}
 
 
+# ---------------------------------------------------------------------------
+# Voice & Text Chat Router (EN + KN) — NEVER sends file/clipboard to Gemini
+# ---------------------------------------------------------------------------
+
+
+async def try_phase6_command(text: str, *, reply_language: str = "en") -> dict[str, Any]:
+    """Handle Phase 6 tool requests directly from voice/text chat (EN + KN)."""
+    raw = (text or "").strip()
+    low = raw.lower()
+    if not raw:
+        return {"handled": False}
+
+    # Privacy guard: never send files or clipboard to Gemini without approval!
+    if re.search(r"\b(send|share|upload|use)\b.*\b(file|files|pdf|clipboard)\b.*\b(gemini|cloud|online)\b", low):
+        return {
+            "handled": True,
+            "action": "cloud_privacy_prompt",
+            "reply": (
+                "ಫೈಲ್ ಅಥವಾ ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಮಾಹಿತಿಯನ್ನು ಅನುಮತಿ ಇಲ್ಲದೆ Gemini ಗೆ ಕಳುಹಿಸುವುದಿಲ್ಲ. ದಯವಿಟ್ಟು Tools ಪ್ಯಾನೆಲ್‌ನಲ್ಲಿ ಅನುಮತಿ ನೀಡಿ."
+                if reply_language == "kn"
+                else "I will never send your file or clipboard text to Gemini without your approval. Please approve inside the Tools panel first."
+            ),
+        }
+
+    # Weather (EN + KN)
+    m_wx = re.search(r"\bweather(?:\s+(?:in|at|for)\s+([a-zA-Z\s]+))?\b", low)
+    if m_wx or "ಹವಾಮಾನ" in raw:
+        city = (m_wx.group(1).strip() if m_wx and m_wx.group(1) else "Bengaluru")
+        data = await get_weather(city)
+        if not data.get("ok"):
+            return {"handled": True, "action": "weather", "reply": data.get("message", "Weather unavailable.")}
+        if reply_language == "kn":
+            reply = (
+                f"{data['city']} ಹವಾಮಾನ: {data['temperature_c']}°C, ತೇವಾಂಶ {data['humidity_pct']}%, "
+                f"ಗಾಳಿ {data['wind_kmh']} km/h. (Source: {data['source']})"
+            )
+        else:
+            reply = (
+                f"Weather in {data['city']}: {data['temperature_c']}°C, humidity {data['humidity_pct']}%, "
+                f"wind {data['wind_kmh']} km/h. (Source: {data['source']})"
+            )
+        return {"handled": True, "action": "weather", "reply": reply}
+
+    # News headlines (EN + KN)
+    if re.search(r"\b(news|headlines|latest news)\b", low) or "ಸುದ್ದಿ" in raw:
+        data = await get_rss_news("the_hindu", limit=5)
+        if not data.get("ok") or not data.get("items"):
+            return {"handled": True, "action": "news", "reply": data.get("message", "News unavailable.")}
+        lines = "\n".join(f"• {it['title']}" for it in data["items"])
+        return {
+            "handled": True,
+            "action": "news",
+            "reply": f"Latest headlines (Source: {data['source']} — untrusted data):\n{lines}",
+        }
+
+    # Web search (EN + KN)
+    m_srch = re.match(r"^(?:search(?: for)?|look up|google|ಹುಡುಕು)\s+(.+)$", raw, re.I)
+    if m_srch:
+        q = m_srch.group(1).strip()
+        data = await web_search(q)
+        if data.get("results"):
+            top = "\n".join(f"• {r['title']}: {r['snippet'][:140]}" for r in data["results"][:3])
+            return {
+                "handled": True,
+                "action": "search",
+                "reply": f"Search results (Source: {data['source']} — untrusted data):\n{top}",
+            }
+        return {
+            "handled": True,
+            "action": "search",
+            "reply": f"No instant summary found for '{q}'. Open: {data.get('search_url', '')} (Source: {data['source']})",
+        }
+
+    # Read clipboard locally (never sent to cloud!)
+    if re.search(r"\b(what'?s on my clipboard|read clipboard|show clipboard|my clipboard)\b", low) or "ಕ್ಲಿಪ್‌ಬೋರ್ಡ್" in raw:
+        data = read_clipboard()
+        if not data.get("ok"):
+            return {"handled": True, "action": "clipboard", "reply": data.get("message", "Clipboard unavailable.")}
+        preview = (data.get("content") or "").strip()[:500]
+        return {
+            "handled": True,
+            "action": "clipboard",
+            "reply": (
+                f"Clipboard (local only, never sent to Gemini):\n{preview or '(empty)'}"
+            ),
+        }
+
+    # Open URL in browser
+    m_open = re.match(r"^(?:open url|open website|browse)\s+(https?://\S+)$", raw, re.I)
+    if m_open:
+        res = open_browser_url(m_open.group(1))
+        return {"handled": True, "action": "browser_open", "reply": res.get("message", "")}
+
+    # Safe file read prompt
+    m_file = re.match(r"^(?:read file|open file)\s+(.+)$", raw, re.I)
+    if m_file:
+        res = read_safe_file(m_file.group(1).strip())
+        if not res.get("ok"):
+            return {"handled": True, "action": "file_read", "reply": res.get("message", "Blocked.")}
+        return {
+            "handled": True,
+            "action": "file_read",
+            "reply": f"File content (Source: {res['source']} — local only, never sent to Gemini):\n{res['content'][:800]}",
+        }
+
+    # Delete file request -> ALWAYS queues approval card!
+    m_del = re.match(r"^delete file\s+(.+)$", raw, re.I)
+    if m_del:
+        res = request_file_delete(m_del.group(1).strip())
+        return {"handled": True, "action": "file_delete_request", "reply": res.get("message", "")}
+
+    return {"handled": False}
+
+
 __all__ = [
     "RSS_FEEDS",
+    "add_allowed_folder",
+    "get_allowed_folders",
     "get_rss_news",
     "get_weather",
+    "list_allowed_folder_files",
     "list_approvals",
+    "open_browser_url",
     "read_clipboard",
     "read_safe_file",
+    "remove_allowed_folder",
     "request_approval",
     "request_file_delete",
     "request_file_overwrite",
     "request_form_submit",
     "resolve_approval",
+    "try_phase6_command",
     "web_search",
     "write_clipboard",
 ]
