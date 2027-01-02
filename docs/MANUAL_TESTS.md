@@ -71,3 +71,14 @@
 5. Add a reminder (e.g. 0.2 min), wait ~15 s → confirm status changes from `PENDING` to `FIRED`.
 6. Type **`"morning brief"`** and **`"what did I miss?"`** — confirm it mentions weather, email, and calendar are **not connected yet**.
 7. Add, edit (via chat: `edit note #1 to ...`), and delete items in both English and Kannada.
+
+
+---
+
+## Phase 7 (`feature/connections`) — Untested Live Items (Requires Real Google / Telegram Setup)
+1. Real Google OAuth Desktop sign-in using `C:\Users\manoj\.openjarvis\google_client_secret.json`.
+2. Live Google Calendar events appearing in **Connections → Events**, chat (`"what's on my calendar"`, `"ಕ್ಯಾಲೆಂಡರ್"`), and **Morning Brief**.
+3. Live Gmail inbox reading (`"check my emails"`, `"ಇಮೇಲ್"`).
+4. Live Gmail draft creation appearing in Gmail Drafts (never sent).
+5. Live expired-token / revoked-access reconnect flow in Google.
+6. Live Telegram bot token entry, in-app **Detect my chat_id**, **Lock**, and live bot polling from a real Telegram account.
