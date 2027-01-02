@@ -258,7 +258,7 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ language, onClose }) => 
                 type="text"
                 value={profile.user_name}
                 onChange={(e) => setProfile((p) => ({ ...p, user_name: e.target.value }))}
-                placeholder="e.g. Manoj"
+                placeholder="e.g. Alex"
                 className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
                 style={{ backgroundColor: '#201e2a', border: '1px solid rgba(174,210,255,0.25)', color: '#e6e0f0' }}
               />

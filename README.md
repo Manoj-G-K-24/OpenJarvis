@@ -1,189 +1,136 @@
 <div align="center">
-  <img alt="OpenJarvis" src="assets/OpenJarvis_Horizontal_Logo.png" width="400">
+  <img alt="OpenJarvis" src="assets/OpenJarvis_Horizontal_Logo.png" width="380">
 
-  <p><i>Personal AI, On Personal Devices.</i></p>
-
-  <p>
-    <a href="https://arxiv.org/abs/2605.17172"><img src="https://img.shields.io/badge/arXiv-2605.17172-b31b1b.svg" alt="arXiv"></a>
-    <a href="https://openjarvis.stanford.edu/"><img src="https://img.shields.io/badge/project-OpenJarvis-blue" alt="Project"></a>
-    <a href="https://open-jarvis.github.io/OpenJarvis/"><img src="https://img.shields.io/badge/docs-mkdocs-blue" alt="Docs"></a>
-    <img src="https://img.shields.io/badge/python-%3E%3D3.11-blue" alt="Python">
-    <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License">
-    <a href="https://discord.gg/CMVBmDQ5Fj"><img src="https://img.shields.io/badge/discord-join-7289da?logo=discord&logoColor=white" alt="Discord"></a>
-    <a href="https://x.com/OpenJarvisAI"><img src="https://img.shields.io/badge/X-@OpenJarvisAI-black?logo=x&logoColor=white" alt="X / Twitter"></a>
-  </p>
+  <h1>Personal Voice Assistant (OpenJarvis Fork)</h1>
+  <p><i>Local-first, privacy-focused personal voice &amp; chat assistant with English and Kannada support, built on top of Stanford's OpenJarvis.</i></p>
+  <p><b>Notice:</b> This is an independent personal fork and is <b>not affiliated with or endorsed by Stanford University or the official OpenJarvis team</b>.</p>
 </div>
 
 ---
 
-<div align="center">
-  <img alt="OpenJarvis demo reel" src="assets/openjarvis_demo_reel.webp" width="75%">
-</div>
+## Credits & Upstream Project
+This repository is built on top of **[Stanford OpenJarvis](https://github.com/open-jarvis/OpenJarvis)** (`Apache-2.0` license — original [LICENSE](LICENSE) preserved).  
+Original OpenJarvis documentation, paper, and community:
+- Project site: https://openjarvis.stanford.edu/
+- Upstream repo: https://github.com/open-jarvis/OpenJarvis
+- Docs: https://open-jarvis.github.io/OpenJarvis/
+
+### What Is Added in This Fork
+- **Custom Holographic Web Interface** (`frontend/src/components/VedicInterface/`): offline-bundled fonts, smooth portal mode switch, works cleanly even with zero custom images (users can add their own images under `frontend/public/assets/vedic/`).
+- **Local-first Brain Routing & Encrypted Key Store** (`provider_keys.py`, `provider_routes.py`): **Ollama (local) by default** — nothing is sent to any cloud service until you enter your own API key and select a provider. Supports Gemini, Claude, OpenAI, NVIDIA, ElevenLabs, Sarvam, and Ollama. Keys are encrypted locally with Windows DPAPI in `~/.openjarvis/provider_keys.json`.
+- **English + Kannada Voice & Text Support**: quick `EN / ಕನ್ನಡ` toggle, Kannada replies in everyday script, optional Gemini STT/TTS and ElevenLabs `eleven_v3` male voice picker (with 0-credit preview and credit warnings). Local Piper is strictly for English.
+- **Instant No-LLM Commands** (`instant_commands.py`): time, date, volume, mute, media, brightness, lock, allowlisted open/close apps, timers, stop/pause/resume/clear, plus redacted action log.
+- **Local Memory, Notes, Reminders & Morning Brief** (`daily_store.py`): SQLite database strictly on your laptop, explicit-only memory, background reminder scheduler with missed-on-restart detection, persona settings (name, tone, answer length), and cloud privacy guards.
+- **Tools & Approval Cards** (`phase6_tools.py`): weather (Open-Meteo), web search (DuckDuckGo), RSS news (source-labeled, untrusted data), clipboard, **user-chosen folder-restricted file access**, study helper / translate-to-Kannada, and UI approval cards (no answer = no; requires explicit UI click header).
+- **Health Panel, Safe Backups & Launchers** (`finishing.py`, `scripts/`): free disk & status panel, safe zip backups excluding keys/tokens/voiceprints, tested restore helper ([docs/RESTORE_GUIDE.md](docs/RESTORE_GUIDE.md)), `Ctrl+Alt+M` mute shortcut, Start with Windows toggle (**OFF by default**), and one-click batch launchers.
 
 ---
 
-> **[Documentation](https://open-jarvis.github.io/OpenJarvis/)**
->
-> **[Project Site](https://openjarvis.stanford.edu/)**
->
-> **[Paper](https://arxiv.org/abs/2605.17172)**
->
-> **[Leaderboard](https://open-jarvis.github.io/OpenJarvis/leaderboard/)**
->
-> **[Roadmap](https://open-jarvis.github.io/OpenJarvis/development/roadmap/)**
+## Experimental Features (OFF by Default)
+| Feature | Default | Notes |
+| :--- | :--- | :--- |
+| **Voice ID** (`sherpa-onnx` CAM++) | OFF (`voice_id_enabled = false`) | Built & unit-tested; real-mic threshold tuning pending. |
+| **"Hey Krishna" Wake Word** (`sherpa-onnx` KWS) | OFF (`wake_word = "hey_jarvis"`) | Passes generated speech; real-voice Indian English testing pending. |
+| **Google Calendar & Gmail** (read + draft only) | OFF | All Gmail send paths hard-blocked in code (`HTTP 403`). Live OAuth untested. |
+| **Telegram Bot** (owner `chat_id` lock) | OFF | Emails, files, clipboard, and approvals blocked over Telegram. Live bot untested. |
+| **Browser clicking & form filling** | Pending | Opening `http://`/`https://` URLs works; automated clicking/form-filling is pending. |
 
-## Why OpenJarvis?
+---
 
-Personal AI agents are exploding in popularity, but nearly all of them still route intelligence through cloud APIs. Your "personal" AI continues to depend on someone else's server. At the same time, our [Intelligence Per Watt](https://www.intelligence-per-watt.ai/) research showed that local language models already handle 88.7% of single-turn chat and reasoning queries, with intelligence efficiency improving 5.3× from 2023 to 2025. The models and hardware are increasingly ready. What has been missing is the software stack to make local-first personal AI practical.
+## Requirements (Windows 11 — Tested)
+> **Other operating systems (macOS, Linux):** **Untested** for the fork additions. Upstream OpenJarvis supports macOS/Linux/WSL2.
 
-OpenJarvis is that stack. It is a framework for local-first personal AI, built around three core ideas: shared primitives for building on-device agents; evaluations that treat energy, FLOPs, latency, and dollar cost as first-class constraints alongside accuracy; and a learning loop that improves models using local trace data. The goal is simple: make it possible to build personal AI agents that run locally by default, calling the cloud only when truly necessary. OpenJarvis aims to be both a research platform and a production foundation for local AI, in the spirit of PyTorch.
+- **OS:** Windows 11 64-bit
+- **RAM:** 8 GB minimum (tested on 7.75 GB RAM + 2 GB VRAM MX350)
+- **Tools:**
+  - [Git](https://git-scm.com/)
+  - [Python 3.11+](https://www.python.org/) (tested with 3.12)
+  - [uv](https://docs.astral.sh/uv/)
+  - [Node.js 22+](https://nodejs.org/)
+  - [Ollama](https://ollama.com/) (for free local brain)
+  - *Optional (for building `openjarvis_rust`):* Rust toolchain + Visual Studio 2022 C++ Build Tools (x64)
 
-## Installation
+---
 
-Pick your platform and run one command. Each installer handles [uv](https://docs.astral.sh/uv/), the Python venv, Ollama, and a starter model — about 3 minutes on broadband.
+## Step-by-Step Windows Installation (From This Repo)
 
-| Platform | One-liner |
-|---|---|
-| **macOS · Linux · WSL2** | `curl -fsSL https://open-jarvis.github.io/OpenJarvis/install.sh \| bash` |
-| **Native Windows** | `irm https://open-jarvis.github.io/OpenJarvis/install.ps1 \| iex` |
-| **Desktop GUI** | Download `.exe` / `.dmg` / `.deb` / `.rpm` / `.AppImage` from the [latest release](https://github.com/open-jarvis/OpenJarvis/releases/latest) |
-
-See our [Code signing policy](docs/code-signing.md) for Windows signing status,
-release approval, and privacy information.
-
-Then `jarvis` to start. The Rust extension and larger models continue downloading in the background; `jarvis doctor` shows status.
-
-Prefer to read the installer before it runs? See [Review before you run](https://open-jarvis.github.io/OpenJarvis/getting-started/install/#review-before-you-run).
-
-Platform-specific notes (WSL2 setup, native-Windows scheduled-task service, desktop prerequisites, manual / contributor install): see the [installation docs](https://open-jarvis.github.io/OpenJarvis/getting-started/install/).
-
-## Quick Start
-
-```bash
-jarvis                          # start chatting (default: chat-simple)
-jarvis gui                      # start the graphical browser interface
-jarvis init --preset <name> --force  # replace config with a starter preset
-```
-
-`jarvis gui` starts the local API server and frontend, then opens the graphical
-chat interface in your default browser. It requires Node.js 22+ and is
-available from a source checkout; packaged desktop installers are available
-from the [latest release](https://github.com/open-jarvis/OpenJarvis/releases/latest).
-
-> Prefix `jarvis ...` with `uv run`, or `source .venv/bin/activate` first.
-
-| Preset | What it does |
-|---|---|
-| `morning-digest-mac` / `morning-digest-linux` / `morning-digest-minimal` | Spoken daily briefing from email, calendar, health, news |
-| `deep-research` | Multi-hop research across indexed docs with citations |
-| `code-assistant` | Agent with code execution, file I/O, and shell access |
-| `scheduled-monitor` | Stateful agent on a schedule with memory |
-| `chat-simple` | Lightweight conversation, no tools |
-
-Example:
-
-```bash
-jarvis init --preset morning-digest-mac --force
-jarvis connect gdrive          # one OAuth covers Gmail / Calendar / Tasks
-jarvis digest --fresh          # generate and play your first briefing
-```
-
-Per-preset deep dives: [morning digest](https://open-jarvis.github.io/OpenJarvis/user-guide/morning-digest/) · [deep research](https://open-jarvis.github.io/OpenJarvis/user-guide/deep-research/) · [code assistant](https://open-jarvis.github.io/OpenJarvis/user-guide/code-assistant/) · [scheduled monitor](https://open-jarvis.github.io/OpenJarvis/user-guide/scheduled-monitor/) · [chat simple](https://open-jarvis.github.io/OpenJarvis/user-guide/chat-simple/) · or the full [quickstart guide](https://open-jarvis.github.io/OpenJarvis/getting-started/quickstart/).
-
-### Skills
-
-Skills teach agents how to better use tools and improve their reasoning. Every skill is a tool — agents discover them from a catalog and invoke them on demand.
-
-```bash
-# Install skills from public sources
-jarvis skill install hermes:arxiv
-jarvis skill sync hermes --category research
-
-# Use skills with any agent
-jarvis ask "Use the code-explainer skill to explain this Python code: for i in range(5): print(i*2)"
-
-# Optimize skills from your trace history
-jarvis optimize skills --policy dspy
-
-# Benchmark the impact
-jarvis bench skills --max-samples 5 --seeds 42
-```
-
-Import from [Hermes Agent](https://github.com/NousResearch/hermes-agent) (~150 skills), [OpenClaw](https://github.com/openclaw/skills) (~13,700 community skills), or any GitHub repo. Skills follow the [agentskills.io](https://agentskills.io/specification) open standard.
-
-See the [Skills User Guide](https://open-jarvis.github.io/OpenJarvis/user-guide/skills/) and [Skills Tutorial](https://open-jarvis.github.io/OpenJarvis/tutorials/skills-workflow/) for details.
-
-### Built-in Agents
-
-OpenJarvis ships with eight built-in agents across three execution modes (on-demand, scheduled, continuous):
-
-| Agent | Type | What it does |
-|-------|------|-------------|
-| `morning_digest` | Scheduled | Daily briefing from email, calendar, health, news — with TTS audio |
-| `deep_research` | On-demand | Multi-hop research with citations across web and local docs |
-| `monitor_operative` | Continuous | Long-horizon monitoring with memory, compression, and retrieval |
-| `orchestrator` | On-demand | Multi-turn reasoning with automatic tool selection |
-| `native_react` | On-demand | ReAct (Thought-Action-Observation) loop agent |
-| `operative` | Continuous | Persistent autonomous agent with state management |
-| `native_openhands` | On-demand | CodeAct — generates and executes Python code |
-| `simple` | On-demand | Single-turn chat, no tools |
-
-See the [User Guide](https://open-jarvis.github.io/OpenJarvis/user-guide/morning-digest/) and [Tutorials](https://open-jarvis.github.io/OpenJarvis/tutorials/) for detailed setup instructions.
-
-Full documentation — including Docker deployment, cloud engines, development setup, and tutorials — at **[open-jarvis.github.io/OpenJarvis](https://open-jarvis.github.io/OpenJarvis/)**.
-
-## Community
-
-- **GitHub:** [github.com/open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)
-- **Discord:** [discord.gg/CMVBmDQ5Fj](https://discord.gg/CMVBmDQ5Fj)
-- **X / Twitter:** [@OpenJarvisAI](https://x.com/OpenJarvisAI)
-- **Docs:** [open-jarvis.github.io/OpenJarvis](https://open-jarvis.github.io/OpenJarvis/)
-
-## Contributing
-
-We welcome contributions! See the [Contributing Guide](CONTRIBUTING.md) for incentives, contribution types, and the PR process.
-
-Quick start for contributors:
-
-```bash
-git clone https://github.com/open-jarvis/OpenJarvis.git
+```powershell
+# 1. Clone this repository (or your own fork)
+git clone https://github.com/Manoj-G-K-24/OpenJarvis.git
 cd OpenJarvis
-uv sync --extra dev
-uv run pre-commit install
-uv run pytest tests/ -v
+
+# 2. Run the setup script (add -WithVoiceExtras to include local Whisper, Piper, Wake Word & Voice ID)
+powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -WithVoiceExtras
+
+# 3. Pull a small free local model for Ollama
+ollama pull qwen2.5:1.5b
+
+# 4. Start the assistant (opens http://127.0.0.1:8000)
+scripts\start_krishna.bat
 ```
 
-Browse the [Roadmap](https://open-jarvis.github.io/OpenJarvis/development/roadmap/) for areas where help is needed. Comment **"take"** on any issue to get auto-assigned.
+- For a compact floating orb window, run `scripts\start_krishna_orb.bat`.
+- The app listens strictly on **`127.0.0.1:8000`** (never exposed to your local network or internet).
+- **Important:** Every time you run `uv sync`, `uv` uninstalls the editable `openjarvis_rust` extension. Re-run `setup_windows.ps1` (or `maturin develop`) afterwards.
 
-## About
+---
 
-OpenJarvis is part of [Intelligence Per Watt](https://www.intelligence-per-watt.ai/), a research initiative studying the intelligence efficiency of AI systems. The project is developed at [Hazy Research](https://hazyresearch.stanford.edu/) and the [Scaling Intelligence Lab](https://scalingintelligence.stanford.edu/) at [Stanford SAIL](https://ai.stanford.edu/).
+## Optional API Keys (Added by You in the UI)
+Everything starts cleanly **with zero API keys** using local Ollama.  
+To use optional cloud models or voices, open **Settings (sliders)** in the web UI and paste your own keys (encrypted locally via Windows DPAPI, never committed):
 
-## Sponsors
+- **Gemini (optional cloud brain / Kannada STT & TTS):** https://aistudio.google.com/apikey
+- **ElevenLabs (optional `eleven_v3` Kannada male voice):** https://elevenlabs.io/ (restricted keys need `text_to_speech`, `voices_read`, and `user_read` permissions)
+- **Google Calendar / Gmail (experimental, read + draft only):** create a Desktop App OAuth JSON in [Google Cloud Console](https://console.cloud.google.com) and save it to `~/.openjarvis/google_client_secret.json`.
+- **Telegram (experimental):** create a bot via `@BotFather`, paste the token in **Connections**, send `hi` to your bot, click **Detect my chat_id**, then **Lock**.
 
-<p>
-  <a href="https://www.laude.org/">Laude Institute</a> &bull;
-  <a href="https://datascience.stanford.edu/marlowe">Stanford Marlowe</a> &bull;
-  <a href="https://cloud.google.com/">Google Cloud Platform</a> &bull;
-  <a href="https://lambda.ai/">Lambda Labs</a> &bull;
-  <a href="https://ollama.com/">Ollama</a> &bull;
-  <a href="https://research.ibm.com/">IBM Research</a> &bull;
-  <a href="https://hai.stanford.edu/">Stanford HAI</a>
-</p>
+---
 
-## Citation
-```bibtex
-@misc{saadfalcon2026openjarvispersonalaipersonal,
-      title={OpenJarvis: Personal AI, On Personal Devices}, 
-      author={Jon Saad-Falcon and Avanika Narayan and Robby Manihani and Tanvir Bhathal and Herumb Shandilya and Hakki Orhun Akengin and Gabriel Bo and Andrew Park and Matthew Hart and Caia Costello and Chuan Li and Christopher Ré and Azalia Mirhoseini},
-      year={2026},
-      eprint={2605.17172},
-      archivePrefix={arXiv},
-      primaryClass={cs.LG},
-      url={https://arxiv.org/abs/2605.17172}, 
-}
-```
+## Forking & Customising
+1. Fork this repository on GitHub and clone your fork.
+2. Change your assistant's name in **`~/.openjarvis/config.toml`** under `[assistant]`:
+   ```toml
+   [assistant]
+   name = "MyAssistant"
+   ```
+3. **Custom images (optional):** The web UI looks clean without any images. To add your own portal/background artwork, place WebP files at:
+   - `frontend/public/assets/vedic/krishna.webp`
+   - `frontend/public/assets/vedic/vishvarupa.webp`
+   Then rebuild with `cd frontend && npm run build`. (These paths are gitignored so private images are never committed.)
+4. **Backups & Restore:** Use **Health & Backup → Create Backup** in the UI; restore instructions are in [docs/RESTORE_GUIDE.md](docs/RESTORE_GUIDE.md).
 
-## License
+---
 
-[Apache 2.0](LICENSE)
+## Privacy, Costs & Limits
+- **Local by default:** Chat defaults to local Ollama. Memories, notes, reminders, clipboard, and allowed-folder files are **never** sent to any cloud model without your explicit approval.
+- **No saved audio:** Microphone audio is processed in memory only and discarded immediately.
+- **Never commit secrets:** `.gitignore` blocks keys, tokens, voiceprints, databases, models, private design folders, and recordings.
+- **Free-tier limits:** Cloud providers (Gemini / ElevenLabs) enforce RPM/RPD/credit caps. When a free limit is hit (`HTTP 429`), the app shows a warning and falls back to local Ollama (or text-only for Kannada TTS). On Google's free tier, Google may use API inputs/outputs to improve its products.
+- **Zero billing enabled:** Do not enable billing unless you explicitly choose a paid plan.
+
+---
+
+## Third-Party Licences
+This project's source code inherits OpenJarvis's **Apache-2.0** license ([LICENSE](LICENSE)). Optional voice/wake dependencies have separate licences — review before any commercial use:
+
+| Component | Licence | Commercial Use Note |
+| :--- | :--- | :--- |
+| **OpenJarvis** (upstream code) | Apache-2.0 | Permissive |
+| **`piper-tts`** (`speech-piper` extra) | **GPL-3.0-or-later** | Copyleft; optional extra only |
+| **`en_US-lessac-medium`** voice | MIT repo / **non-commercial dataset** (`lessac_blizzard2013`) | Replace voice before any commercial use |
+| **`openwakeword`** (code) | Apache-2.0 | Permissive |
+| **`hey_jarvis` + feature extractors** | **CC BY-NC-SA 4.0** | Non-commercial, share-alike; replace before commercial use |
+| **`sherpa-onnx`** | Apache-2.0 | Permissive |
+| **`3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`** | Apache-2.0 weights (VoxCeleb dataset caveat) | Review dataset terms before commercial use |
+| **`sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`** | Apache-2.0 archive (GigaSpeech dataset caveat) | Review dataset terms before commercial use |
+| **Bundled fonts** (`Cormorant Garamond`, `Lato`, `Source Code Pro`) | SIL OFL 1.1 | Permissive |
+
+---
+
+## Troubleshooting
+- **Blank or old UI after updating:** hard-refresh your browser (`Ctrl+Shift+R`) and rebuild `cd frontend && npm run build`.
+- **`openjarvis_rust` import error:** `uv sync` removes editable Rust extensions; re-run `scripts\setup_windows.ps1` (requires Rust + VS C++ Build Tools).
+- **Ollama unreachable:** ensure the Ollama desktop app or `ollama serve` is running and `qwen2.5:1.5b` is pulled.
+- **Microphone not working:** check Windows microphone permissions and click once on the page so browser audio playback unlocks.
+- **File commands say "Blocked":** add your chosen folder under **Tools (wrench) → Folders** first.
+- **ElevenLabs returns HTTP 400 / 401:** paste the full key starting with `sk_` (not the key ID) with `text_to_speech`, `voices_read`, and `user_read` permissions enabled.

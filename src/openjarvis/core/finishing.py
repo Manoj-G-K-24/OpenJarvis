@@ -42,7 +42,7 @@ BACKUP_DENY_SUBSTRINGS = (
     ".onnx",
 )
 
-# Relative asset folders under repo root (D:\JARVIS) included in safe backups
+# Relative asset folders under repo root included in safe backups (if present)
 BACKUP_ASSET_FOLDERS = (
     "reference image",
     "stitch_dual_ai_assistant_interface",
@@ -214,7 +214,7 @@ def set_autostart(enabled: bool, *, launcher_path: Optional[Path] = None, shortc
         log_action("autostart_disabled", str(sp))
         return {"ok": True, "enabled": False, "path": str(sp)}
 
-    launcher = launcher_path or Path("D:/JARVIS/scripts/start_krishna.bat")
+    launcher = launcher_path or (_default_repo_root() / "scripts" / "start_krishna.bat")
     sp.parent.mkdir(parents=True, exist_ok=True)
     sp.write_text(f'@echo off\ncall "{launcher}"\n', encoding="utf-8")
     log_action("autostart_enabled", str(sp))

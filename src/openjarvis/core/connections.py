@@ -134,6 +134,7 @@ def get_google_status(*, path: Optional[Path] = None, secret_path: Optional[Path
     expires_at = float(tok.get("expires_at") or 0)
     expired = bool(connected and expires_at > 0 and time.time() > expires_at and not tok.get("encrypted_refresh_token"))
     return {
+        "experimental": True,
         "client_secret_present": client is not None,
         "client_secret_path": str(secret_path or _client_secret_path()),
         "connected": connected and not expired,
@@ -367,6 +368,7 @@ def get_telegram_status(*, path: Optional[Path] = None) -> dict[str, Any]:
     tg = data.get("telegram") or {}
     tok = decrypt_secret(tg.get("encrypted_token", "")) if tg.get("encrypted_token") else ""
     return {
+        "experimental": True,
         "configured": bool(tok),
         "masked_token": mask_secret(tok) if tok else "",
         "locked_chat_id": str(tg.get("locked_chat_id") or ""),
