@@ -88,3 +88,35 @@ async def test_approval_endpoint_rejects_missing_ui_header() -> None:
             headers={"X-Krishna-UI-Approval": "user-click"},
         )
         assert r_ok.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_natural_browser_and_file_commands_en_and_kn(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    f = tmp_path / "test.txt"
+    f.write_text("Kannada and English OK", encoding="utf-8")
+    orig = mod._SAFE_ROOTS_OVERRIDE
+    mod._SAFE_ROOTS_OVERRIDE = (tmp_path,)
+    try:
+        with patch("openjarvis.core.phase6_tools.open_browser_url", return_value={"ok": True, "message": "Opened https://example.com in your browser."}) as mock_open:
+            r1 = await try_phase6_command("open example.com")
+            assert r1["handled"] is True and r1["action"] == "browser_open"
+            mock_open.assert_called_with("https://example.com")
+
+            r2 = await try_phase6_command("example.com ತೆರೆ", reply_language="kn")
+            assert r2["handled"] is True and r2["action"] == "browser_open"
+
+        r_read = await try_phase6_command("read the file test.txt")
+        assert r_read["handled"] is True and r_read["action"] == "file_read"
+        assert "Kannada and English OK" in r_read["reply"]
+
+        r_read_kn = await try_phase6_command("test.txt ಫೈಲ್ ಓದು", reply_language="kn")
+        assert r_read_kn["handled"] is True and r_read_kn["action"] == "file_read"
+
+        r_del = await try_phase6_command("delete the file test.txt")
+        assert r_del["handled"] is True and r_del["action"] == "file_delete_request"
+        assert "approval" in r_del["reply"].lower()
+        assert f.exists()  # must NOT be deleted before approval!
+    finally:
+        mod._SAFE_ROOTS_OVERRIDE = orig

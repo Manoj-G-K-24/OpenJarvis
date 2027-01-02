@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -323,16 +324,36 @@ async def get_rss_news(feed_key: str = "the_hindu", limit: int = 8) -> dict[str,
 # ---------------------------------------------------------------------------
 
 
+def _normalize_http_url(raw: str) -> Optional[str]:
+    clean = (raw or "").strip().strip(".,;!?\"'")
+    if not clean:
+        return None
+    if re.match(r"^https?://\S+$", clean, re.I):
+        return clean
+    # Bare domain like example.com or www.google.com/search
+    if re.match(r"^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?:/\S*)?$", clean):
+        return f"https://{clean}"
+    return None
+
+
 def open_browser_url(url: str) -> dict[str, Any]:
-    clean = (url or "").strip()
-    if not clean.startswith(("https://", "http://")):
-        return {"ok": False, "message": "Only http:// and https:// URLs are allowed."}
+    clean = _normalize_http_url(url)
+    if not clean:
+        return {"ok": False, "message": "Only http:// and https:// URLs or valid domains are allowed."}
     try:
-        webbrowser.open(clean)
+        if sys.platform == "win32" and hasattr(os, "startfile"):
+            os.startfile(clean)  # type: ignore[attr-defined]
+        else:
+            webbrowser.open(clean)
         log_action("browser_open", clean)
         return {"ok": True, "url": clean, "message": f"Opened {clean} in your browser."}
     except Exception as exc:
-        return {"ok": False, "message": f"Could not open browser: {type(exc).__name__}"}
+        try:
+            webbrowser.open(clean)
+            log_action("browser_open", clean)
+            return {"ok": True, "url": clean, "message": f"Opened {clean} in your browser."}
+        except Exception:
+            return {"ok": False, "message": f"Could not open browser: {type(exc).__name__}"}
 
 
 # ---------------------------------------------------------------------------
@@ -352,15 +373,43 @@ def list_allowed_folder_files(folder: str, *, settings_path: Optional[Path] = No
     return {"ok": True, "source": f"local_folder:{target.name}", "items": entries}
 
 
+def _resolve_file_target(path_str: str, *, settings_path: Optional[Path] = None) -> tuple[Optional[Path], Optional[str]]:
+    raw = (path_str or "").strip().strip("\"'")
+    if not raw:
+        return None, "Please specify a file name or path."
+    candidate = Path(raw).expanduser()
+    # If absolute or contains directory separators, check directly.
+    if candidate.is_absolute() or "\\" in raw or "/" in raw:
+        if not _is_within_allowed_folders(candidate, settings_path=settings_path):
+            folders = get_allowed_folders(path=settings_path)
+            if not folders and _SAFE_ROOTS_OVERRIDE is None:
+                return None, "Blocked: no allowed folders configured yet. Add a folder under Tools → Folders first."
+            return None, f"Blocked: '{candidate}' is outside your allowed folders. Add its folder under Tools → Folders first."
+        if not candidate.is_file():
+            return None, f"File not found: '{candidate}'."
+        return candidate, None
+
+    # Bare filename like "test.txt" -> search inside user-chosen allowed folders.
+    if _SAFE_ROOTS_OVERRIDE is not None:
+        roots = list(_SAFE_ROOTS_OVERRIDE)
+    else:
+        folder_strs = get_allowed_folders(path=settings_path)
+        if not folder_strs:
+            return None, "Blocked: no allowed folders configured yet. Add a folder under Tools → Folders first so I can read files inside it."
+        roots = [Path(f).expanduser() for f in folder_strs]
+
+    for root in roots:
+        cand = root / raw
+        if cand.is_file():
+            return cand, None
+    listed = ", ".join(str(r) for r in roots)
+    return None, f"File '{raw}' was not found inside your allowed folder(s): {listed}."
+
+
 def read_safe_file(path_str: str, *, max_chars: int = 8000, settings_path: Optional[Path] = None) -> dict[str, Any]:
-    target = Path(path_str).expanduser()
-    if not _is_within_allowed_folders(target, settings_path=settings_path):
-        return {
-            "ok": False,
-            "message": "Blocked: add this folder under Tools → Allowed Folders first.",
-        }
-    if not target.is_file():
-        return {"ok": False, "message": "File not found."}
+    target, err = _resolve_file_target(path_str, settings_path=settings_path)
+    if err or target is None:
+        return {"ok": False, "message": err or "File unavailable."}
     try:
         text = target.read_text(encoding="utf-8", errors="replace")[:max_chars]
         return {"ok": True, **_wrap_untrusted(text, f"local_file:{target.name}")}
@@ -369,9 +418,9 @@ def read_safe_file(path_str: str, *, max_chars: int = 8000, settings_path: Optio
 
 
 def request_file_delete(path_str: str, *, settings_path: Optional[Path] = None) -> dict[str, Any]:
-    target = Path(path_str).expanduser()
-    if not _is_within_allowed_folders(target, settings_path=settings_path):
-        return {"ok": False, "message": "Blocked: add this folder under Tools → Allowed Folders first."}
+    target, err = _resolve_file_target(path_str, settings_path=settings_path)
+    if err or target is None:
+        return {"ok": False, "message": err or "File unavailable."}
     return request_approval("file_delete", f"Delete file '{target}'", {"path": str(target)})
 
 
@@ -513,14 +562,28 @@ async def try_phase6_command(text: str, *, reply_language: str = "en") -> dict[s
             ),
         }
 
-    # Open URL in browser
-    m_open = re.match(r"^(?:open url|open website|browse)\s+(https?://\S+)$", raw, re.I)
+    # Open URL or domain in browser (EN + KN, strictly http/https)
+    m_open = re.match(r"^(?:open url|open website|open page|browse|go to|open)\s+(\S+)$", raw, re.I)
     if m_open:
-        res = open_browser_url(m_open.group(1))
-        return {"handled": True, "action": "browser_open", "reply": res.get("message", "")}
+        norm = _normalize_http_url(m_open.group(1))
+        if norm:
+            res = open_browser_url(norm)
+            return {"handled": True, "action": "browser_open", "reply": res.get("message", "")}
+    m_open_kn = re.match(r"^(\S+)\s+(?:ತೆರೆ|ಓಪನ್ ಮಾಡು)$", raw)
+    if m_open_kn:
+        norm = _normalize_http_url(m_open_kn.group(1))
+        if norm:
+            res = open_browser_url(norm)
+            return {"handled": True, "action": "browser_open", "reply": res.get("message", "")}
 
-    # Safe file read prompt
-    m_file = re.match(r"^(?:read file|open file)\s+(.+)$", raw, re.I)
+    # Natural file read commands (EN + KN) — NEVER fall through to Gemini!
+    m_file = re.match(
+        r"^(?:read|open|show|view)(?:\s+me)?\s+(?:the\s+)?file\s+(.+)$", raw, re.I
+    )
+    if not m_file:
+        m_file = re.match(r"^(\S+)\s+ಫೈಲ್\s+ಓದು$", raw)
+    if not m_file:
+        m_file = re.match(r"^ಫೈಲ್\s+ಓದು\s+(.+)$", raw)
     if m_file:
         res = read_safe_file(m_file.group(1).strip())
         if not res.get("ok"):
@@ -531,8 +594,12 @@ async def try_phase6_command(text: str, *, reply_language: str = "en") -> dict[s
             "reply": f"File content (Source: {res['source']} — local only, never sent to Gemini):\n{res['content'][:800]}",
         }
 
-    # Delete file request -> ALWAYS queues approval card!
-    m_del = re.match(r"^delete file\s+(.+)$", raw, re.I)
+    # Natural delete file commands (EN + KN) -> ALWAYS queues approval card!
+    m_del = re.match(r"^(?:delete|remove)\s+(?:the\s+)?file\s+(.+)$", raw, re.I)
+    if not m_del:
+        m_del = re.match(r"^ಫೈಲ್\s+ಅಳಿಸು\s+(.+)$", raw)
+    if not m_del:
+        m_del = re.match(r"^(\S+)\s+ಫೈಲ್\s+ಅಳಿಸು$", raw)
     if m_del:
         res = request_file_delete(m_del.group(1).strip())
         return {"handled": True, "action": "file_delete_request", "reply": res.get("message", "")}
