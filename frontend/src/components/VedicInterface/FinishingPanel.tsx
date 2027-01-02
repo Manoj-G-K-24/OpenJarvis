@@ -108,7 +108,7 @@ export const FinishingPanel: React.FC<FinishingPanelProps> = ({ onClose }) => {
             </button>
           </div>
           <p className="text-[11px]" style={{ color: '#d4c4af' }}>
-            Saves config, notes, reminders &amp; logs. <strong>Strictly excludes</strong> API keys, tokens, and voiceprints.
+            Saves config, notes, reminders, logs &amp; image asset folders (<code>reference image</code>, <code>stitch_dual_ai_assistant_interface</code>, <code>vedic</code>). <strong>Strictly excludes</strong> API keys, tokens, and voiceprints. See <code>docs/RESTORE_GUIDE.md</code>.
           </p>
           {backups.map((b) => (
             <div key={b.name} className="hud-font-mono text-[10px]" style={{ color: '#aed2ff' }}>

@@ -42,6 +42,22 @@ BACKUP_DENY_SUBSTRINGS = (
     ".onnx",
 )
 
+# Relative asset folders under repo root (D:\JARVIS) included in safe backups
+BACKUP_ASSET_FOLDERS = (
+    "reference image",
+    "stitch_dual_ai_assistant_interface",
+    "frontend/public/assets/vedic",
+)
+
+
+def _is_denied_path(rel_or_name: str) -> bool:
+    low = rel_or_name.lower()
+    return any(bad in low for bad in BACKUP_DENY_SUBSTRINGS)
+
+
+def _default_repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
 
 def _backups_dir(config_dir: Optional[Path] = None) -> Path:
     return (config_dir or get_config_dir()) / "backups"
@@ -52,9 +68,14 @@ def _startup_shortcut_path() -> Path:
     return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "KrishnaAssistant.bat"
 
 
-def create_safe_backup(*, config_dir: Optional[Path] = None) -> dict[str, Any]:
-    """Create a zip backup of non-secret settings, notes, reminders & logs ONLY."""
+def create_safe_backup(
+    *,
+    config_dir: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Create a zip backup of non-secret settings, notes, reminders, logs & image assets ONLY."""
     cdir = config_dir or get_config_dir()
+    rroot = repo_root or _default_repo_root()
     bdir = _backups_dir(cdir)
     bdir.mkdir(parents=True, exist_ok=True)
     ts = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -63,20 +84,37 @@ def create_safe_backup(*, config_dir: Optional[Path] = None) -> dict[str, Any]:
     included: list[str] = []
     excluded: list[str] = []
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # 1. Config / DB / logs allowlist
         for fname in BACKUP_ALLOWLIST:
             fp = cdir / fname
             if fp.is_file():
-                low = fp.name.lower()
-                if any(bad in low for bad in BACKUP_DENY_SUBSTRINGS):
+                if _is_denied_path(fp.name):
                     excluded.append(fname)
                     continue
-                zf.write(fp, arcname=fname)
-                included.append(fname)
-        # Note explicitly which sensitive files were skipped
+                zf.write(fp, arcname=f"config/{fname}")
+                included.append(f"config/{fname}")
+
+        # Explicitly record skipped secret files in config_dir
         for item in cdir.iterdir() if cdir.is_dir() else ():
             if item.is_file() and item.name not in BACKUP_ALLOWLIST:
-                if any(bad in item.name.lower() for bad in BACKUP_DENY_SUBSTRINGS):
+                if _is_denied_path(item.name):
                     excluded.append(item.name)
+
+        # 2. User image & design asset folders (still enforcing secret deny-list)
+        for rel_folder in BACKUP_ASSET_FOLDERS:
+            folder_path = rroot / rel_folder
+            if not folder_path.is_dir():
+                continue
+            for fp in sorted(folder_path.rglob("*")):
+                if not fp.is_file():
+                    continue
+                rel = fp.relative_to(rroot).as_posix()
+                if _is_denied_path(rel):
+                    excluded.append(rel)
+                    continue
+                arcname = f"assets/{rel}"
+                zf.write(fp, arcname=arcname)
+                included.append(arcname)
 
     log_action("backup_created", f"{zip_path.name} ({len(included)} files)")
     return {
@@ -86,6 +124,66 @@ def create_safe_backup(*, config_dir: Optional[Path] = None) -> dict[str, Any]:
         "included": included,
         "excluded_secrets": sorted(set(excluded)),
         "size_bytes": zip_path.stat().st_size,
+    }
+
+
+def restore_safe_backup(
+    backup_zip: Path,
+    *,
+    config_dir: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Safely restore a backup zip into config_dir and repo_root (blocks path traversal & secrets)."""
+    cdir = (config_dir or get_config_dir()).resolve()
+    rroot = (repo_root or _default_repo_root()).resolve()
+    cdir.mkdir(parents=True, exist_ok=True)
+    rroot.mkdir(parents=True, exist_ok=True)
+
+    restored: list[str] = []
+    skipped: list[str] = []
+    with zipfile.ZipFile(backup_zip, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename.replace("\\", "/")
+            if info.is_dir() or ".." in name.split("/") or name.startswith("/"):
+                skipped.append(name)
+                continue
+            if _is_denied_path(name):
+                skipped.append(name)
+                continue
+
+            if name.startswith("config/"):
+                rel = name.removeprefix("config/")
+                if rel not in BACKUP_ALLOWLIST:
+                    skipped.append(name)
+                    continue
+                target = (cdir / rel).resolve()
+                if cdir not in target.parents:
+                    skipped.append(name)
+                    continue
+            elif name.startswith("assets/"):
+                rel = name.removeprefix("assets/")
+                if not any(rel == f or rel.startswith(f + "/") for f in BACKUP_ASSET_FOLDERS):
+                    skipped.append(name)
+                    continue
+                target = (rroot / rel).resolve()
+                if rroot not in target.parents:
+                    skipped.append(name)
+                    continue
+            else:
+                skipped.append(name)
+                continue
+
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            restored.append(name)
+
+    log_action("backup_restored", f"{backup_zip.name} ({len(restored)} files)")
+    return {
+        "ok": True,
+        "backup_file": backup_zip.name,
+        "restored": restored,
+        "skipped": skipped,
     }
 
 
@@ -148,10 +246,12 @@ def get_system_health_summary() -> dict[str, Any]:
 
 __all__ = [
     "BACKUP_ALLOWLIST",
+    "BACKUP_ASSET_FOLDERS",
     "BACKUP_DENY_SUBSTRINGS",
     "create_safe_backup",
     "get_autostart_status",
     "get_system_health_summary",
     "list_backups",
+    "restore_safe_backup",
     "set_autostart",
 ]
