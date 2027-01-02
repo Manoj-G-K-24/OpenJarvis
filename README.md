@@ -6,6 +6,8 @@
   <p><b>Notice:</b> This is an independent personal fork and is <b>not affiliated with or endorsed by Stanford University or the official OpenJarvis team</b>.</p>
 </div>
 
+> **BETA NOTICE (`v0.9-beta`):** This release is a **beta**. First-time setup (`scripts\setup_windows.ps1`) has **not yet been tested on a completely blank computer**. **Google Calendar/Gmail**, **Telegram**, **Voice ID**, and the **`"Hey Krishna"`** wake word are **experimental** and **off by default**.
+
 ---
 
 ## Credits & Upstream Project
