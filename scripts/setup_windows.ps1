@@ -74,6 +74,10 @@ default_model = "qwen2.5:1.5b"
 [assistant]
 name = "Assistant"
 
+[analytics]
+enabled = false
+choice_recorded = true
+
 [speech]
 backend = "faster-whisper"
 model = "tiny.en"

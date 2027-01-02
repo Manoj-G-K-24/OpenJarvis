@@ -1,5 +1,3 @@
-import { fetchAnalyticsIdentity } from './analytics';
-
 const ANALYTICS_SEEN_KEY = 'openjarvis-analytics-choice-seen';
 
 interface AnalyticsInvitation {
@@ -9,25 +7,18 @@ interface AnalyticsInvitation {
   markSharingModalSeen: () => void;
 }
 
-/** Offer the sharing dialog only after the app can actually display it. */
+/**
+ * Disabled by default in this independent fork: do NOT auto-open the upstream
+ * "Win a Mac mini" / PostHog analytics / Supabase leaderboard popup on first launch.
+ */
 export function offerAnalyticsChoice({
-  ready, sharingModalSeen, open, markSharingModalSeen,
+  markSharingModalSeen,
 }: AnalyticsInvitation): (() => void) | undefined {
-  if (!ready) return;
-  if (!sharingModalSeen) {
-    open();
-    markSharingModalSeen();
+  markSharingModalSeen();
+  try {
     localStorage.setItem(ANALYTICS_SEEN_KEY, 'true');
-    return;
+  } catch {
+    /* ignore storage restrictions */
   }
-  if (localStorage.getItem(ANALYTICS_SEEN_KEY)) return;
-
-  // Existing users may have seen the older leaderboard-only dialog.
-  let active = true;
-  fetchAnalyticsIdentity().then((identity) => {
-    if (!active) return;
-    if (!identity.choice_recorded) open();
-    localStorage.setItem(ANALYTICS_SEEN_KEY, 'true');
-  }).catch(() => { /* Retry next launch if the server was unavailable. */ });
-  return () => { active = false; };
+  return undefined;
 }
